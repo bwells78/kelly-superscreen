@@ -1,0 +1,17 @@
+{
+  "name": "superscreen",
+  "version": "1.0.0",
+  "description": "Turn a cheap digital photo frame into a family wall calendar, list board and photo display.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node scripts/demo.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.4.0",
+    "@neondatabase/serverless": "^1.2.0",
+    "ical-expander": "^3.1.0"
+  }
+}
