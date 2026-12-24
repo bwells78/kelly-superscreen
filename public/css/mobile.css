@@ -1,0 +1,171 @@
+/* The phone site (/m): what the wall screen shows, for a phone. It builds on system.css (tokens and pieces),
+   phone.css (the phone type scale, rows, sheets and toast) and notes.css (the note). Everything here is .m-…
+   A phone is read at arm's length, so body text is 16px; anything tappable is at least 44px. */
+:root { --fs-4: 24px; --lh-4: 32px; --fs-6: 40px; --lh-6: 44px; --fs-8: 64px; --lh-8: 64px; --tabs: 60px; }
+body.m { padding-bottom: calc(var(--tabs) + 24px + env(safe-area-inset-bottom)); }
+html.m-locked, html.m-locked body { overflow: hidden; }
+body.m a.panel, body.m a.tile { display: block; }
+body.m .panel > .c3, body.m .panel > p.c3 { white-space: normal; }
+
+.m-key { align-self: stretch; }
+.m-key input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font: inherit; font-size: 16px; color: var(--ink); }
+.m-key input::placeholder { color: var(--ink-3); }
+.state .s-err { margin-top: 0; }
+.state .btn { align-self: stretch; }
+
+/* ── top of a view, and the tabs ─────────────────────────────────────────── */
+/* The Settings button ends where the panels below it end. The title keeps its small inset from their left edge. */
+.m-top { flex-direction: row; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); padding: 0 0 var(--sp-1) var(--sp-2); }
+.m-top-t { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; align-self: center; }
+.m-top .btn { margin-top: 2px; background: var(--ctl); box-shadow: var(--ctl-shadow); }
+/* The name sits 5px low in its line, which centres its capitals on the Settings button. */
+.m-mark { position: relative; top: 5px; font-family: var(--font-verse); font-size: var(--fs-6); line-height: var(--lh-6); font-weight: 500; letter-spacing: -.015em; color: var(--accent); white-space: nowrap; }
+.m-mark .the { font-size: .52em; line-height: 1; font-style: italic; font-weight: 400; letter-spacing: 0; vertical-align: .62em; margin-right: 4px; }
+
+.m-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; justify-content: center; background: var(--paper);
+  box-shadow: 0 -1px 0 var(--line), 0 -8px 24px rgb(var(--ink-rgb) / .06); padding: 0 max(4px, env(safe-area-inset-left)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-right)); }
+.m-tab { flex: 1; max-width: 96px; min-width: 0; height: var(--tabs); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font-size: 11px; line-height: 14px; font-weight: 500; letter-spacing: 0; color: var(--ink-3); }
+.m-tab .i { font-size: 24px; }
+.m-tab.on { color: var(--accent-text); font-weight: 600; }
+.m-seg { height: 44px; padding: 3px; }
+.m-seg > * { height: 38px; font-size: var(--fs-2); }
+.m-link { display: flex !important; align-items: center; gap: var(--sp-3); }
+.m-link > .i { margin-left: auto; font-size: 20px; color: var(--ink-4); stroke-width: 2.25; }
+
+/* ── a day's events (Home and Calendar) ──────────────────────────────────── */
+.m-ev { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: baseline; min-height: 40px; padding: 8px 0; }
+.m-ev + .m-ev { box-shadow: inset 0 1px 0 var(--line); }
+.m-ev-t { font-size: var(--fs-1); line-height: var(--lh-2); white-space: nowrap; }
+.m-ev.over { opacity: .55; }
+.m-ev.none { display: block; color: var(--ink-3); }
+
+/* ── Home ────────────────────────────────────────────────────────────────── */
+.m-now { display: grid !important; grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: center; }
+.m-now > .i:first-child { font-size: 40px; stroke-width: 1.5; }
+.m-now > .i:not(:first-child) { font-size: 20px; color: var(--ink-4); stroke-width: 2.25; }
+.m-now .sub .w6 { white-space: normal; line-height: 20px; }
+.m-temp { font-size: var(--fs-6); line-height: var(--lh-6); font-weight: 600; letter-spacing: -.04em; }
+.m-now-tip { grid-column: 1 / -1; margin-top: var(--sp-3); padding-top: var(--sp-3); box-shadow: inset 0 1px 0 var(--line); }
+.m-photo { --c: var(--sq-panel); height: 0; padding-bottom: 68%; background: var(--inset-2); }
+.m-photo img { position: absolute; left: 0; top: 0; }
+.m-photo-cap { position: absolute; left: 12px; bottom: 12px; height: 28px; padding: 0 10px; border-radius: var(--r-thumb); display: flex; align-items: center;
+  background: var(--scrim); color: #fff; font-size: var(--fs-1); font-weight: 600; }
+.m-note-peek { max-height: calc(var(--lh-2) * 7); }
+.m-verse { font-size: var(--fs-3); line-height: var(--lh-3); }
+.m-up { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-5) var(--sp-4); }
+.m-up > div { display: flex; flex-direction: column; min-width: 0; }
+.m-up-n { font-size: var(--fs-5); line-height: var(--lh-5); font-weight: 600; letter-spacing: -.022em; }
+.m-up-n small { font-size: var(--fs-1); font-weight: 500; letter-spacing: 0; color: var(--ink-3); margin-left: 5px; }
+.m-day { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: start; padding: 10px 0; }
+.m-day + .m-day, .ph + .m-day { box-shadow: inset 0 1px 0 var(--line); }
+.m-day-d { display: flex; flex-direction: column; }
+.m-day-d .w6 { font-size: var(--fs-3); line-height: var(--lh-2); }
+.m-day-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 4px; line-height: 20px; }
+.m-day-w { display: flex; align-items: center; gap: 6px; padding-top: 4px; line-height: 20px; }
+.m-day-w .i { font-size: 20px; }
+
+/* ── Calendar ────────────────────────────────────────────────────────────── */
+.m-month { padding-left: 12px; padding-right: 12px; }
+.m-month-h { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 8px; margin-bottom: var(--sp-2); }
+.m-month-nav { display: flex; align-items: center; gap: var(--sp-3); }
+.m-month-nav .btn--xs { height: 36px; }
+.m-month-nav .btn--icon { width: 36px; }
+.m-dow, .m-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+.m-dow > * { text-align: center; font-size: 11px; line-height: 24px; }
+.m-cell { position: relative; height: 48px; display: flex; flex-direction: column; align-items: center; padding-top: 5px; border-radius: var(--r-ctl); font-size: var(--fs-2); line-height: 28px; font-weight: 500; text-align: center; }
+.m-cell > span:first-child { width: 28px; height: 28px; border-radius: 50%; }
+.m-cell.out { color: var(--ink-4); }
+.m-cell.today > span:first-child { background: var(--accent-text); color: var(--on-accent); font-weight: 600; }
+.m-cell.sel { background: var(--inset-2); }
+.m-dots { display: flex; gap: 3px; height: 5px; margin-top: 3px; }
+.m-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
+.m-dots i.a { background: var(--accent); }
+.m-cell.out .m-dots { opacity: .5; }
+
+/* ── Photos ──────────────────────────────────────────────────────────────── */
+.m-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; border-radius: 12px; overflow: hidden; }
+.m-ph { display: block; position: relative; height: 0; padding-bottom: 100%; background: var(--inset-2); }
+.m-ph img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.m-viewer { display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 40; background: #050608; color: #fff; touch-action: pan-y; }
+.m-viewer.on { display: block; }
+.m-viewer img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; }
+.mv-top { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; justify-content: space-between; padding: max(12px, env(safe-area-inset-top)) 12px 32px;
+  background: linear-gradient(rgba(5, 6, 8, .6), rgba(5, 6, 8, 0)); font-size: var(--fs-1); font-weight: 600; }
+.mv-btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 6, 8, .5); color: #fff; }
+.mv-btn .i { font-size: 22px; }
+.mv-btn.on { color: #FF6B5E; }
+.mv-step { position: absolute; top: 50%; margin-top: -22px; }
+.mv-prev { left: 8px; }
+.mv-next { right: 8px; }
+.mv-cap { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; padding: 40px 20px max(20px, env(safe-area-inset-bottom));
+  background: linear-gradient(rgba(5, 6, 8, 0), rgba(5, 6, 8, .7)); font-size: var(--fs-1); line-height: 20px; pointer-events: none; }
+.mv-cap .w6 { font-size: var(--fs-2); line-height: var(--lh-2); }
+
+/* ── Verses ──────────────────────────────────────────────────────────────── */
+.m-hero .verse { font-size: var(--fs-4); line-height: var(--lh-4); }
+.m-hero-ref { display: flex; align-items: baseline; gap: var(--sp-2); margin-top: var(--sp-4); }
+.m-heart { position: relative; width: 32px; height: 32px; display: grid; place-items: center; flex: none; color: var(--ink-3); }
+.m-heart::after { content: ''; position: absolute; left: -6px; right: -6px; top: -6px; bottom: -6px; }
+.m-heart .i { font-size: 22px; }
+.m-heart.on { color: var(--accent); }
+.m-vlist { padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+.m-v { padding: var(--sp-4) 0; }
+.m-v + .m-v { box-shadow: inset 0 1px 0 var(--line); }
+.m-v-h { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.m-v .verse { font-size: 18px; line-height: 26px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.m-v.open .verse { display: block; color: var(--ink); }
+.m-v-none { padding: var(--sp-4) 0; white-space: normal; }
+
+/* ── Weather ─────────────────────────────────────────────────────────────── */
+.m-wx { display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: var(--sp-4); align-items: center; }
+.m-wx > .i { font-size: 56px; stroke-width: 1.4; }
+.m-wx-t { font-size: var(--fs-8); line-height: var(--lh-8); font-weight: 600; letter-spacing: -.045em; }
+.m-wx-tip { grid-column: 1 / -1; margin-top: var(--sp-4); padding-top: var(--sp-4); box-shadow: inset 0 1px 0 var(--line); }
+.m-hours-p { padding-right: 0; padding-bottom: var(--sp-4); }
+.m-hours { display: flex; gap: var(--sp-1); overflow-x: auto; padding-right: var(--pad); scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.m-hours::-webkit-scrollbar { display: none; }
+.m-hour { flex: none; width: 52px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.m-hour .i { font-size: 26px; }
+.m-hour .t1 { white-space: nowrap; }
+.m-wd { display: grid; grid-template-columns: minmax(0, 1fr) 26px 36px 32px 64px 32px; column-gap: var(--sp-2); align-items: center; height: 56px; }
+.m-wd + .m-wd { box-shadow: inset 0 1px 0 var(--line); }
+.m-wd > .i { font-size: 26px; }
+.m-wd-t { text-align: right; }
+.m-wd-pop { text-align: right; }
+.m-bar { position: relative; height: 6px; border-radius: 3px; background: var(--inset-2); }
+.m-bar i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: linear-gradient(90deg, var(--rain), var(--sunny)); }
+.m-stats { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-5) var(--sp-4); }
+.m-stat { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: var(--sp-2); align-items: center; }
+.m-stat > .i { grid-row: 1 / span 2; font-size: 24px; color: var(--ink-3); align-self: start; margin-top: 4px; }
+.m-stat > .t1:last-child:not(:nth-child(2)) { grid-column: 2; }
+
+/* ── Notes ───────────────────────────────────────────────────────────────── */
+.m-note .nt-view { min-height: 120px; }
+.m-note .nt-none { min-height: 200px; }
+.m-note-bar { position: -webkit-sticky; position: sticky; top: 0; z-index: 2; margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) var(--sp-3); padding: 12px var(--pad);
+  background: var(--paper); box-shadow: inset 0 -1px 0 var(--line); border-radius: 14px 14px 0 0; }
+.m-note.editing { background: var(--paper); }
+/* Seven buttons across: 40px each where there is room, a little narrower on a 320px phone. */
+.m-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.m-tools .nt-group { height: 44px; flex: 0 1 auto; min-width: 0; }
+.m-tools .nt-tool { flex: 0 1 auto; width: 40px; min-width: 30px; height: 36px; }
+.m-note .nt-edit { min-height: 240px; padding-bottom: var(--sp-4); }
+
+/* ── Settings ────────────────────────────────────────────────────────────── */
+body.m .row .sub { min-width: 0; }
+body.m .list > .note { white-space: normal; align-items: flex-start; }
+
+/* A narrow phone (320 wide): smaller numerals and tighter columns, so no day name or reading is cut short. */
+@media (max-width: 359px) {
+  .m-wx { column-gap: var(--sp-3); }
+  .m-wx > .i { font-size: 44px; }
+  .m-wx-t { font-size: 52px; line-height: 56px; }
+  .m-wx .sub .c2 { white-space: nowrap; }
+  .m-wd { grid-template-columns: minmax(0, 1fr) 24px 32px 28px 36px 28px; column-gap: 6px; }
+  .m-ev { grid-template-columns: 68px minmax(0, 1fr) auto; column-gap: var(--sp-2); }
+  .m-tab { font-size: 10px; }
+}
+
+/* A wide window (a tablet, or a laptop): the same single column, a little wider. */
+@media (min-width: 700px) { body.m main { max-width: 560px; } }

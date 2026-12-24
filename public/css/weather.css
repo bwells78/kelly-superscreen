@@ -1,0 +1,59 @@
+/* Weather. The 10-day rows are 88px from the title row down; the gutter between the two left rows is centred on one of their hairlines. */
+.v-weather .body { grid-template-columns: 1192px 560px; }
+html[data-mode="light"] { --sky: rgba(206, 226, 252, .80); --cold: #4F9BE8; --mild: #F2B63C; --warm: #F0703A; }
+html[data-mode="dark"] { --sky: rgba(56, 92, 140, .50); --cold: #62B0FF; --mild: #F7C55A; --warm: #FF8552; }
+
+/* now + next 24 hours */
+.v-weather .now { height: 584px; flex: none; display: flex; flex-direction: column; background: linear-gradient(180deg, var(--sky), var(--panel) 62%); }
+.v-weather .now-top { display: flex; align-items: center; height: calc(var(--fs-10) * var(--cap)); margin-top: var(--sp-2); }
+.v-weather .now-top > .i { font-size: 96px; stroke-width: 1.25; color: var(--ink-2); margin: 0 var(--sp-4) 0 -6px; }
+.v-weather .now-t { font-size: var(--fs-10); font-weight: 600; letter-spacing: -.05em; }
+.v-weather .now-top .lock { height: 100%; margin-left: var(--sp-6); }
+.v-weather .now-tip { margin-left: auto; height: 100%; display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-5) 0 var(--sp-4); border-radius: var(--r-ctl); background: rgb(var(--ink-rgb) / .05); }
+.v-weather .now-tip .i { font-size: 32px; stroke-width: 1.5; color: var(--rain); }
+.v-weather .now-tip p { width: 340px; }
+.v-weather .chart-h { margin-top: auto; }
+/* The first and last hour labels are centred 18px in from the chart's edges, and a wide one (12 AM) reaches past them. */
+.v-weather .chart { display: block; width: 1144px; height: 336px; margin-top: var(--sp-3); overflow: visible; }
+.v-weather .chart text { font-family: var(--font-ui); text-anchor: middle; }
+.v-weather .chart .tt { font-size: 20px; font-weight: 600; fill: var(--ink); letter-spacing: -.005em; }
+.v-weather .chart .tl { font-size: 16px; font-weight: 500; fill: var(--ink-3); }
+.v-weather .chart .tr { font-size: 16px; font-weight: 600; fill: var(--rain); }
+.v-weather .chart .night { fill: var(--ink); opacity: .04; }
+html[data-mode="dark"] .v-weather .chart .night { fill: #000; opacity: .28; }
+
+/* sun and moon, conditions */
+.v-weather .lower { flex: 1; min-height: 0; display: grid; grid-template-columns: 520px minmax(0, 1fr); gap: var(--gap); }
+.v-weather .sun { display: flex; flex-direction: column; padding-bottom: var(--sp-2); }
+.v-weather .arc { position: relative; height: 148px; }
+.v-weather .arc svg { display: block; width: 472px; height: 148px; }
+.v-weather .arc-x { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; flex-direction: column; align-items: center; }
+.v-weather .sun-ends { display: flex; justify-content: space-between; margin-top: var(--sp-2); }
+.v-weather .sun-ends > div { display: flex; flex-direction: column; }
+.v-weather .sun-ends > div + div { align-items: flex-end; }
+.v-weather .moon { margin-top: auto; height: 56px; display: flex; align-items: center; gap: var(--sp-3); box-shadow: inset 0 1px 0 var(--line); white-space: nowrap; }
+.v-weather .moon .i { font-size: 24px; color: var(--ink-2); }
+.v-weather .moon span:last-child { margin-left: auto; }
+.v-weather .cond { display: flex; flex-direction: column; padding-bottom: 0; }
+.v-weather .stats { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.v-weather .stat { position: relative; display: flex; flex-direction: column; justify-content: center; white-space: nowrap; box-shadow: inset 0 1px 0 var(--line); }
+.v-weather .stat:nth-child(even) { padding-left: var(--pad); box-shadow: inset 0 1px 0 var(--line), inset 1px 0 0 var(--line); }
+.v-weather .stat:nth-child(odd) { padding-right: var(--pad); }
+.v-weather .stat-v { display: flex; align-items: baseline; gap: var(--sp-2); }
+.v-weather .badge { position: absolute; right: 0; top: 50%; margin-top: -28px; width: 56px; height: 56px; border-radius: 50%; background: var(--inset); display: grid; place-items: center; color: var(--ink-2); }
+.v-weather .stat:nth-child(odd) .badge { right: var(--pad); }
+.v-weather .badge .i { font-size: 26px; }
+.v-weather .badge svg.ring { position: absolute; inset: 0; width: 56px; height: 56px; transform: rotate(-90deg); }
+
+/* ten days */
+.v-weather .ten { display: flex; flex-direction: column; padding-bottom: var(--sp-4); }
+.v-weather .d { height: 88px; flex: none; display: grid; grid-template-columns: 152px 32px 48px 40px minmax(0, 1fr) 40px; column-gap: var(--sp-3); align-items: center; }
+.v-weather .d + .d { box-shadow: inset 0 1px 0 var(--line); }
+.v-weather .d-n { display: flex; flex-direction: column; white-space: nowrap; }
+.v-weather .d > .i { font-size: 32px; stroke-width: 1.5; color: var(--ink-2); }
+.v-weather .d .lo { color: var(--ink-3); }
+.v-weather .d .hi { font-weight: 600; text-align: right; }
+.v-weather .rng { position: relative; height: 8px; border-radius: 4px; background: var(--inset-2); }
+.v-weather .rng i { position: absolute; inset: 0; border-radius: 4px; background: linear-gradient(90deg, var(--cold), var(--mild) 55%, var(--warm)); }
+.v-weather .rng b { position: absolute; top: -4px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px var(--paper); }
+.v-weather .empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--ink-3); }

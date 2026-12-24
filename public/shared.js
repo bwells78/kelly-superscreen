@@ -7,10 +7,18 @@ export function token() {
   if (k) {
     try { localStorage.setItem('frame-token', k); } catch {}
     url.searchParams.delete('k');
-    history.replaceState(null, '', url.pathname + url.search);
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
     return k;
   }
   try { return localStorage.getItem('frame-token'); } catch { return null; }
+}
+
+// The key out of a pasted link, or the pasted text itself when it is just the key. '' when it is neither.
+export function keyFrom(text) {
+  const t = String(text || '').trim();
+  const m = /[?&]k=([^&#\s]+)/.exec(t);
+  if (m) { try { return decodeURIComponent(m[1]); } catch { return m[1]; } }
+  return /^[^\s/?#&=]+$/.test(t) ? t : '';
 }
 
 export async function api(path, { method = 'GET', body } = {}) {

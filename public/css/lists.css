@@ -1,0 +1,25 @@
+/* The phone lists page: phone.css's pieces, plus the tabs, the add field, the item rows and the usuals. */
+.list > .seg--fill { height: 44px; padding: 3px; }
+.list > .seg--fill > * { height: 38px; gap: 6px; }
+.seg .count { color: var(--ink-3); font-weight: 500; }
+
+.add { display: flex; gap: var(--sp-2); margin: var(--sp-4) 0 var(--sp-1); }
+/* The typed text starts where the item names do, past the 24px check and its 16px gap. */
+.add .field { flex: 1; padding: 0 var(--sp-4) 0 var(--sp-3); gap: var(--sp-2); }
+.add .field .i { font-size: 20px; }
+.add .field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font: inherit; font-size: 16px; letter-spacing: inherit; color: var(--ink); }
+.add .field input::placeholder { color: var(--ink-3); }
+.add .btn { padding: 0 var(--sp-5); }
+
+.item { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.item-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.is-done .item-t { color: var(--ink-3); text-decoration: line-through; font-weight: 400; }
+/* The icon lines up with the panel's edge; the button around it stays a full tap target. */
+.del { width: var(--tap); height: var(--tap); margin-right: -12px; flex: none; display: grid; place-items: center; border-radius: var(--r-ctl); color: var(--ink-4); }
+.del .i { font-size: 20px; stroke-width: 2.25; }
+
+.usuals .ph { margin-bottom: var(--sp-3); }
+.usuals .chips { margin-top: 0; }
+.usuals .note { margin-top: var(--sp-4); white-space: normal; }
+
+.msg { padding: 0 var(--sp-2); white-space: normal; }

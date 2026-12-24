@@ -1,0 +1,87 @@
+/* Calendar. Both columns open with an 80px header zone, so the weekday labels, the day names in the
+   week view and the side panel titles share one baseline, and the first hairline of each sits at the same height. */
+.v-calendar .body { grid-template-columns: 1336px 416px; }
+.v-calendar .hdr h1 { min-width: 332px; }
+.v-calendar .hdr h1 .i { font-size: 26px; color: var(--ink-3); stroke-width: 2.25; margin-left: 6px; vertical-align: -.06em; }
+.v-calendar .pair { display: flex; gap: var(--sp-2); }
+
+/* month grid */
+.v-calendar .month { padding: 0; display: flex; flex-direction: column; }
+.v-calendar .dow { height: 80px; flex: none; display: grid; grid-template-columns: repeat(7, 1fr); padding-top: var(--pad); box-shadow: inset 0 -1px 0 var(--line); }
+.v-calendar .dow span { padding-left: var(--sp-3); line-height: var(--head); position: relative; top: 3px; }
+.v-calendar .wkrow { flex: 1; position: relative; display: grid; grid-template-columns: repeat(7, 1fr); min-height: 0; }
+.v-calendar .wkrow + .wkrow { box-shadow: inset 0 1px 0 var(--line); }
+.v-calendar .cell { padding: var(--sp-2) var(--sp-3) 0; min-width: 0; overflow: hidden; }
+.v-calendar .cell + .cell { box-shadow: inset 1px 0 0 var(--line); }
+.v-calendar .cell-h { height: 32px; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-1); white-space: nowrap; }
+.v-calendar .num { font-weight: 600; white-space: nowrap; }
+.v-calendar .today .num { height: 32px; min-width: 32px; padding: 0 var(--sp-2); margin-left: calc(-1 * var(--sp-2)); border-radius: var(--r-chip); display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--on-accent); }
+.v-calendar .hol { font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 600; letter-spacing: 0; color: var(--accent-text); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.v-calendar .e, .v-calendar .more { height: 24px; font-size: var(--fs-1); line-height: 24px; font-weight: 500; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v-calendar .more { font-weight: 600; color: var(--ink-3); }
+.v-calendar .bar { position: absolute; height: 22px; border-radius: var(--r-chip); padding: 0 var(--sp-2); display: flex; align-items: center;
+  background: var(--inset-2); color: var(--ink-2); font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 600; letter-spacing: 0; white-space: nowrap; overflow: hidden; }
+.v-calendar .bar.hl { background: var(--accent-soft); color: var(--accent-text); }
+.v-calendar .bar.from { border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: var(--sp-3); }
+.v-calendar .bar.on-to { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.v-calendar .cell.out .num { color: var(--ink-4); }
+.v-calendar .cell.out .e, .v-calendar .cell.out .more { color: var(--ink-4); }
+.v-calendar .cell.past .e { color: var(--ink-3); }
+.v-calendar .cell.today, .v-calendar .cell.sel-d { background: var(--inset); }
+
+/* week view */
+.v-calendar .wk-h { height: 80px; flex: none; display: grid; grid-template-columns: 72px repeat(7, 1fr); }
+.v-calendar .wk-d { padding: var(--pad) 0 0 var(--sp-3); display: flex; align-items: baseline; gap: var(--sp-2); box-shadow: inset 1px 0 0 var(--line); white-space: nowrap; }
+.v-calendar .wk-d > * { line-height: var(--head); }
+.v-calendar .wk-d.today { background: var(--inset); }
+.v-calendar .wk-d.today .num { align-self: flex-start; }
+.v-calendar .wk-all { height: 64px; flex: none; position: relative; display: grid; grid-template-columns: 72px repeat(7, 1fr); box-shadow: inset 0 -1px 0 var(--line), inset 0 1px 0 var(--line); }
+.v-calendar .wk-all > i { box-shadow: inset 1px 0 0 var(--line); }
+.v-calendar .wk-all > i.today { background: var(--inset); }
+.v-calendar .wk-all .eyebrow { position: absolute; left: 0; width: 64px; top: 22px; text-align: right; letter-spacing: 0; text-transform: none; font-weight: 500; }
+.v-calendar .wk-g { flex: 1; position: relative; display: grid; grid-template-columns: 72px repeat(7, 1fr); min-height: 0; }
+.v-calendar .wk-t { position: relative; }
+.v-calendar .wk-t span { position: absolute; right: var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 500; letter-spacing: 0; color: var(--ink-3); white-space: nowrap; }
+.v-calendar .wk-c { position: relative; box-shadow: inset 1px 0 0 var(--line); background-image: repeating-linear-gradient(180deg, transparent 0, transparent 57px, var(--line) 57px, var(--line) 58px); }
+.v-calendar .wk-c.today { background-color: var(--inset); }
+.v-calendar .blk { position: absolute; border-radius: var(--r-chip); padding: 5px var(--sp-2) 0 var(--sp-3); overflow: hidden; background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--paper); box-shadow: inset 3px 0 0 var(--accent);
+  font-size: var(--fs-1); line-height: var(--lh-1); letter-spacing: 0; display: flex; flex-direction: column; }
+.v-calendar .blk b { font-weight: 600; }
+.v-calendar .blk span { color: var(--ink-2); white-space: nowrap; }
+.v-calendar .blk.over { outline: 2px solid var(--paper); }
+.v-calendar .blk.done { background: var(--inset-2); box-shadow: inset 3px 0 0 var(--ink-4); color: var(--ink-2); }
+.v-calendar .blk.done span { color: var(--ink-3); }
+.v-calendar .nowline { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); z-index: 2; }
+.v-calendar .nowline::before { content: ''; position: absolute; left: -6px; top: -5px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+
+/* agenda: the next two weeks as one list, built from the side panel's rows */
+.v-calendar .agenda { padding: 0 var(--pad); }
+.v-calendar .ag-d { display: grid; grid-template-columns: 200px minmax(0, 1fr); box-shadow: inset 0 1px 0 var(--line); }
+.v-calendar .ag-d:first-child { box-shadow: none; }
+.v-calendar .ag-n { padding-top: 14px; display: flex; flex-direction: column; white-space: nowrap; }
+.v-calendar .ag-d .se:first-child { box-shadow: none; }
+
+/* selected day */
+.v-calendar .sel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.v-calendar .sel > .ph { margin-bottom: var(--sp-6); }
+.v-calendar .sel-sub { height: 44px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-1); line-height: var(--lh-1); letter-spacing: 0; white-space: nowrap; box-shadow: inset 0 1px 0 var(--line); }
+.v-calendar .sel-sub span { display: flex; align-items: center; gap: 6px; }
+.v-calendar .sel-sub > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block; }
+.v-calendar .sel-sub .i { font-size: 20px; color: var(--ink-2); }
+.v-calendar .se { height: 52px; flex: none; display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: baseline; white-space: nowrap; box-shadow: inset 0 1px 0 var(--line); }
+.v-calendar .se > * { line-height: 52px; }
+.v-calendar .se.done { color: var(--ink-3); }
+.v-calendar .next { margin-top: var(--sp-6); }
+.v-calendar .next .ph { margin-bottom: var(--sp-1); }
+.v-calendar .dl { display: grid; grid-template-columns: 72px minmax(0, 1fr); font-size: var(--fs-1); line-height: 24px; letter-spacing: 0; font-weight: 500; white-space: nowrap; }
+.v-calendar .dl > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.v-calendar .dl .tm { font-weight: 400; color: var(--ink-3); }
+.v-calendar .dl.more { color: var(--ink-3); font-weight: 600; }
+.v-calendar .sel .note { margin-top: auto; }
+
+/* jump to month and year */
+.v-calendar .jump { flex: none; }
+.v-calendar .jump .ph-end { align-items: center; align-self: center; gap: var(--sp-1); }
+.v-calendar .jump .ph-end b { width: 64px; text-align: center; }
+.v-calendar .jump-g { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-2); }
+.v-calendar .jump-g .chip { height: 48px; padding: 0; border-radius: var(--r-ctl); }

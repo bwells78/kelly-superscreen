@@ -1,0 +1,85 @@
+/* The phone pages: settings (opened from the screen's QR code) and lists. The screen's tokens and pieces, one step down
+   the type scale and with 44–48px touch targets, because a phone is held at arm's length rather than across a kitchen. */
+:root {
+  --fs-1: 13px; --lh-1: 16px;
+  --fs-2: 16px; --lh-2: 24px;
+  --fs-3: 20px; --lh-3: 28px;
+  --fs-5: 30px; --lh-5: 36px;
+  --pad: 20px; --head: 28px; --tap: 44px; --tap-lg: 48px;
+  --sq-panel: 26px; --sq-tile: 18px;
+}
+body { width: auto; height: auto; min-height: 100vh; overflow: auto; user-select: text;
+  padding: max(20px, env(safe-area-inset-top)) 12px max(32px, env(safe-area-inset-bottom)); }
+main { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-3); filter: var(--lift); }
+
+.top { padding: var(--sp-2) var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-1); }
+.top h1 { font-size: var(--fs-5); line-height: var(--lh-5); font-weight: 600; letter-spacing: -.022em; }
+
+/* A heading too long for a narrow phone takes a second line; what sits at its end keeps its place. */
+.ph { height: auto; min-height: var(--head); }
+.ph > .h3 { min-width: 0; white-space: normal; }
+.ph-end { flex: none; }
+
+.list { padding-bottom: var(--sp-2); }
+.row { height: 56px; position: relative; }
+.row .end { min-width: 0; }
+.row .end > span { overflow: hidden; text-overflow: ellipsis; }
+.row .seg { height: 44px; padding: 3px; }
+.row .seg > * { height: 38px; padding: 0 var(--sp-3); }
+/* The phone's own picker opens from anywhere on the row. */
+.row select { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; }
+.list > .note { margin-top: var(--sp-2); white-space: normal; }
+.empty { color: var(--ink-3); }
+
+.foot { padding: var(--sp-2) var(--sp-2) 0; display: flex; flex-direction: column; gap: var(--sp-4); }
+.foot .note { white-space: normal; align-items: flex-start; }
+.foot .note .i { margin-top: -1px; }
+.foot .btn { width: 100%; }
+
+/* When the page can't be used: done, timed out, or no code. */
+.state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); margin-top: var(--sp-6); }
+.state > .i { font-size: 40px; stroke-width: 2.25; color: var(--ink-3); }
+.state.ok > .i { color: var(--ok); }
+.state h1 { font-size: var(--fs-5); line-height: var(--lh-5); font-weight: 600; letter-spacing: -.022em; }
+.state b { font-weight: 600; color: var(--ink); }
+
+/* Bottom sheet. */
+.psheet { display: none; position: fixed; inset: 0; z-index: 20; background: var(--scrim); align-items: flex-end; justify-content: center; }
+.psheet.on { display: flex; }
+.psheet-box { -webkit-mask: none; width: 100%; max-width: 504px; max-height: 88vh; overflow: auto; border-radius: 16px 16px 0 0; background: var(--paper);
+  padding-bottom: max(var(--pad), env(safe-area-inset-bottom)); }
+.psheet-box .ph { margin-bottom: var(--sp-4); }
+.psheet-box .field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font: inherit; font-size: 16px; letter-spacing: inherit; color: var(--ink); }
+.psheet-box .field input::placeholder { color: var(--ink-3); }
+.psheet-box .field + .field { margin-top: var(--sp-3); }
+.psheet-box .seg--fill { margin-bottom: var(--sp-4); }
+.psheet-box .row { padding: 0; }
+.psheet-box .row.opt { width: 100%; }
+.date-in { position: relative; }
+.date-in input { color-scheme: light dark; }
+.date-in input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; opacity: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.chips + .eyebrow { display: block; margin-top: var(--sp-6); }
+.chip { height: 44px; border-radius: var(--r-ctl); }
+.s-note { margin-top: var(--sp-3); color: var(--ink-3); font-size: var(--fs-1); line-height: var(--lh-1); }
+.s-err { margin-top: var(--sp-3); color: var(--accent-text); font-weight: 600; }
+.s-act { display: flex; gap: var(--sp-2); margin-top: var(--sp-6); }
+.s-act .btn--ink { flex: 1; }
+[hidden] { display: none !important; }
+/* iPhones only send a tap on something that isn't a link or a button up to the page when it looks tappable. */
+[data-act], [data-go], [data-sheet], [data-list] { cursor: pointer; }
+
+/* A narrow phone (320 wide): the same page with less air, and labels that may take two lines. */
+@media (max-width: 359px) {
+  :root { --pad: 16px; }
+  body { padding-left: 8px; padding-right: 8px; }
+  .row { gap: var(--sp-3); }
+  .row > .w5 { min-width: 0; white-space: normal; line-height: 20px; }
+  .row .seg > * { padding: 0 10px; font-size: var(--fs-1); }
+}
+
+/* Toast. */
+.ptoast { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); z-index: 30; transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
+  min-height: var(--tap); padding: 0 var(--sp-5); border-radius: var(--r-ctl); display: flex; align-items: center; background: var(--ink); color: var(--paper);
+  font-weight: 500; white-space: nowrap; transition: opacity .2s, transform .2s; }
+.ptoast.on { opacity: 1; transform: translate(-50%, 0); }

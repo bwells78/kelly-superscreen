@@ -1,0 +1,244 @@
+// Run with: npm test
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseFeed, normalizeFeedUrl, maskLink, eventsBetween, previewCalendar } from '../lib/calendar.js';
+import { verseFor, builtInText, normalizeRef, TRANSLATIONS, DEFAULT_TRANSLATION } from '../lib/verses.js';
+import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdowns.js';
+import { holidayOn, upcomingHolidays } from '../public/js/holidays.js';
+import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
+import { albumToken } from '../lib/photos.js';
+import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
+import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
+import { keyFrom } from '../public/shared.js';
+import { withDefaults } from '../lib/settings.js';
+
+const NOW = Date.parse('2026-12-23T20:00:00Z');
+const ICS = [
+  'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'X-WR-CALNAME:Kelly Family',
+  'BEGIN:VEVENT', 'UID:a1', 'DTSTAMP:20261201T000000Z', 'DTSTART:20261224T160000Z', 'DTEND:20261224T170000Z',
+  'SUMMARY:Publix pickup', 'DESCRIPTION:Door code 4411', 'LOCATION:2 Main St', 'END:VEVENT',
+  'BEGIN:VEVENT', 'UID:a2', 'DTSTAMP:20261201T000000Z', 'DTSTART;VALUE=DATE:20261221', 'DTEND;VALUE=DATE:20270105', 'SUMMARY:Winter break', 'END:VEVENT',
+  'BEGIN:VEVENT', 'UID:a3', 'DTSTAMP:20261201T000000Z', 'DTSTART:20261227T150000Z', 'DTEND:20261227T160000Z', 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:Church', 'END:VEVENT',
+  'BEGIN:VEVENT', 'UID:a4', 'DTSTAMP:20261201T000000Z', 'DTSTART:20261228T150000Z', 'DTEND:20261228T160000Z', 'SUMMARY:Declined: Budget review', 'END:VEVENT',
+  'END:VCALENDAR',
+].join('\r\n');
+
+test('a calendar feed keeps titles and times, and nothing else', () => {
+  const cal = parseFeed(ICS, NOW);
+  assert.equal(cal.name, 'Kelly Family');
+  for (const e of cal.events) assert.deepEqual(Object.keys(e).sort(), ['allDay', 'end', 'id', 'start', 'title']);
+  assert.ok(!JSON.stringify(cal).includes('Door code'), 'event notes must never reach the screen');
+  assert.ok(!JSON.stringify(cal).includes('Main St'), 'locations must never reach the screen');
+});
+
+test('repeating events expand, declined ones are dropped', () => {
+  const titles = parseFeed(ICS, NOW).events.map((e) => e.title);
+  assert.equal(titles.filter((t) => t === 'Church').length, 3);
+  assert.ok(!titles.some((t) => /Declined/.test(t)));
+});
+
+test('all-day end dates are exclusive', () => {
+  const { events } = parseFeed(ICS, NOW);
+  const brk = events.find((e) => e.title === 'Winter break');
+  assert.deepEqual([brk.allDay, brk.start, brk.end], [true, '2026-12-21', '2027-01-05']);
+  assert.ok(eventsBetween(events, '2027-01-04', '2027-01-04').includes(brk));
+  assert.ok(!eventsBetween(events, '2027-01-05', '2027-01-05').includes(brk));
+});
+
+test('webcal links are fetched over https, and only their last four characters are shown', () => {
+  assert.equal(normalizeFeedUrl(' webcal://p55-caldav.icloud.com/published/2/abc '), 'https://p55-caldav.icloud.com/published/2/abc');
+  assert.equal(maskLink('webcal://p55-caldav.icloud.com/published/2/abcd7Qk2'), 'link ending 7Qk2');
+  assert.equal(maskLink(''), '');
+});
+
+test('the calendar preview shows the name, a count and the next three timed events', () => {
+  const pv = previewCalendar(parseFeed(ICS, NOW), NOW);
+  assert.equal(pv.name, 'Kelly Family');
+  assert.deepEqual(pv.next.map((e) => e.title), ['Publix pickup', 'Church', 'Church']);
+  assert.ok(pv.count >= 4);
+});
+
+test('pairing only accepts the right kind of link', () => {
+  assert.ok(KINDS.includes('settings'));
+  assert.throws(() => checkValue('calendar', 'hello'), /webcal/);
+  assert.equal(checkValue('calendar', 'webcal://p55-caldav.icloud.com/published/2/x'), 'webcal://p55-caldav.icloud.com/published/2/x');
+  assert.throws(() => checkValue('photos', 'https://example.com/album'), /shared album/);
+  assert.equal(albumToken('https://www.icloud.com/sharedalbum/#B0aGWZuqDGmHnU'), 'B0aGWZuqDGmHnU');
+  assert.throws(() => checkValue('verse', ''), /reference/);
+  assert.equal(cleanCode('4f7k 2q'), '4F7K2Q');
+  assert.equal(deviceName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'), 'an iPhone');
+});
+
+test('the verse of the day follows the translation setting', () => {
+  assert.equal(DEFAULT_TRANSLATION, 'kjv');
+  assert.deepEqual(Object.keys(TRANSLATIONS), ['kjv', 'web', 'asv']);
+  const kjv = verseFor('2026-12-23', 'kjv');
+  const web = verseFor('2026-12-23', 'web');
+  assert.equal(kjv.ref, web.ref);
+  assert.notEqual(kjv.text, web.text);
+  assert.equal(kjv.translation, 'KJV');
+  assert.equal(builtInText(kjv.ref, 'asv').length > 0, true);
+  assert.equal(verseFor('2026-12-23', 'nope').translation, 'KJV');
+});
+
+test('a family verse keeps its own wording and wins on its date', () => {
+  const ours = { id: 1, ref: 'Psalm 118:24', text: 'This is the day which the Lord hath made.', translation: 'KJV', who: 'Ava', show: 'date', show_date: '2015-04-09' };
+  const v = verseFor('2027-04-09', 'web', [ours]);
+  assert.deepEqual([v.kind, v.text, v.who], ['ours', ours.text, 'Ava']);
+  const pin = { ref: kjvRef(), from: '2026-12-21', until: '2026-12-27' };
+  assert.equal(verseFor('2026-12-25', 'kjv', [], pin).ref, pin.ref);
+  assert.notEqual(verseFor('2026-12-28', 'kjv', [], pin).pinned, true);
+  assert.equal(normalizeRef('psalm 46 . 10'), 'psalm 46:10');
+});
+const kjvRef = () => verseFor('2026-01-01', 'kjv').ref;
+
+test('birthdays: Feb 29 falls on Feb 28 in other years, ages are counted', () => {
+  assert.deepEqual(nextOccurrence({ month: 2, day: 29 }, '2026-12-23'), { date: '2027-02-28', year: 2027 });
+  assert.deepEqual(nextOccurrence({ month: 12, day: 23 }, '2026-12-23'), { date: '2026-12-23', year: 2026 });
+  assert.equal(birthdayLabel({ name: 'Mimi', turns: 70 }), 'Mimi turns 70');
+  assert.equal(birthdayLabel({ name: 'James', turns: null }), 'James’ birthday');
+});
+
+test('Coming up mixes holidays, birthdays and countdowns, soonest first', () => {
+  const list = buildCountdowns('2026-12-23', { birthdays: [{ name: 'Mimi', month: 12, day: 31, year: 1956 }], countdowns: [{ label: 'School starts', date: '2027-01-05' }, { label: 'Past', date: '2026-01-01' }] });
+  assert.deepEqual(list.slice(0, 4).map((c) => c.label), ['Christmas', 'Mimi turns 70', 'New Year’s', 'School starts']);
+  assert.ok(!list.some((c) => c.label === 'Past'));
+  assert.equal(list[0].in, 2);
+});
+
+test('holidays are worked out locally', () => {
+  assert.equal(holidayOn('2026-11-26'), 'Thanksgiving');
+  assert.equal(holidayOn('2027-01-18'), 'Martin Luther King Jr. Day');
+  assert.equal(holidayOn('2027-01-18', 12), 'MLK Day');
+  assert.equal(holidayOn('2027-03-28'), 'Easter');
+  assert.equal(holidayOn('2026-12-22'), null);
+  assert.ok(upcomingHolidays('2026-12-23', 30).every((h) => h.major));
+});
+
+// The screen takes its accent from the photo on Home. These are the darkest panel and inset a light page can
+// have behind that accent (a black photo) and the lightest a dark page can have (a white photo), worked out from
+// the backdrop's numbers in backdrop.js and the page's in system.css.
+const BEHIND = { light: { panel: [214, 215, 216], well: [205, 206, 207] }, dark: { panel: [52, 55, 59], well: [66, 69, 73] } };
+const pixels = (...colours) => Uint8ClampedArray.from(colours.flatMap(([rgb, count]) => Array.from({ length: count }, () => [...rgb, 255]).flat()));
+const hueOf = (tint) => Math.round((tint.h * 180 / Math.PI + 360) % 360);
+
+test('the accent is readable whatever the photo', () => {
+  for (const mode of ['light', 'dark']) {
+    for (let d = 0; d < 360; d += 3) for (const c of [0, 0.05, 0.09, 0.3]) for (const lean of [-1, 1]) {
+      const a = accentFor({ h: d * Math.PI / 180, c, lean }, mode);
+      const at = `${mode}, hue ${d}, vividness ${c}, lean ${lean}`;
+      assert.ok(contrast(toRgb(a.text), BEHIND[mode].panel) >= 4.5, `accent text on a panel: ${at}`);
+      assert.ok(contrast(toRgb(a.text), BEHIND[mode].well) >= 4.5, `accent text on an inset: ${at}`);
+      assert.ok(contrast(toRgb(a.on), toRgb(a.accent)) >= 4.5, `label on a filled accent button: ${at}`);
+      assert.ok(contrast(toRgb(a.on), toRgb(a.text)) >= 4.5, `label on the rail's current button: ${at}`);
+      assert.ok(contrast(toRgb(a.accent), BEHIND[mode].panel) >= 3, `accent lines and marks on a panel: ${at}`);
+    }
+    const plain = accentFor(null, mode);
+    assert.ok(contrast(toRgb(plain.text), BEHIND[mode].well) >= 4.5, `${mode}: a photo with no colour still gets a readable accent`);
+  }
+});
+
+test('the accent stays readable all the way through a change of photo', () => {
+  for (const mode of ['light', 'dark']) {
+    for (let from = 0; from < 360; from += 12) for (let to = from; to < 360; to += 12) {
+      const a = accentFor({ h: from * Math.PI / 180, c: 0.3, lean: 0 }, mode).text, b = accentFor({ h: to * Math.PI / 180, c: 0.3, lean: 0 }, mode).text;
+      for (let t = 0; t <= 1; t += 0.1) assert.ok(contrast(toRgb(mix(a, b, t)), BEHIND[mode].well) >= 4.5, `${mode}: hue ${from} to ${to}, ${Math.round(t * 100)}% of the way`);
+    }
+  }
+});
+
+test('the accent follows the most vivid colour in a photo, not the most common one', () => {
+  assert.equal(tintOf(pixels([[128, 128, 128], 400])), null, 'a grey photo has no colour to follow');
+  assert.equal(tintOf(pixels([[0, 0, 0], 200], [[255, 255, 255], 200])), null, 'nor does black and white');
+  const red = hueOf(tintOf(pixels([[200, 30, 30], 400])));
+  const blue = hueOf(tintOf(pixels([[30, 60, 200], 400])));
+  assert.equal(hueOf(tintOf(pixels([[120, 120, 120], 340], [[200, 30, 30], 60]))), red, 'a red coat in a grey street gives red');
+  assert.equal(hueOf(tintOf(pixels([[150, 160, 175], 300], [[30, 60, 200], 100]))), blue, 'a pale grey-blue sky does not outvote a strong blue');
+  assert.ok(tintOf(pixels([[40, 150, 60], 300], [[200, 170, 40], 100])).lean > 0, 'mostly green with some yellow leans green');
+  assert.ok(tintOf(pixels([[40, 150, 60], 100], [[220, 150, 40], 300])).lean < 0, 'mostly warm with some green leans warm');
+});
+
+// ── the household note ──────────────────────────────────────────────────
+test('a note keeps text, bold, italic, underline, bullets and alignment, and nothing else', () => {
+  const dirty = {
+    blocks: [
+      { list: true, align: 'justify', color: 'red', html: '<img src=x onerror=alert(1)>', runs: [{ t: 'Milk', b: true, href: 'javascript:alert(1)' }, { t: ' and eggs', b: 1 }, { t: 7 }, { t: '' }, null] },
+      { align: 'center', runs: [{ t: 'a\tb\nc\u0000d', i: 'yes', u: 1, size: 40 }] },
+      'not a block',
+      { align: 'right', runs: 'not runs' },
+      { runs: [] },
+    ],
+    script: '<script>alert(1)</script>',
+  };
+  assert.deepEqual(cleanNote(dirty), {
+    blocks: [
+      { list: 1, runs: [{ t: 'Milk and eggs', b: 1 }] },
+      { align: 'center', runs: [{ t: 'a b cd', i: 1, u: 1 }] },
+    ],
+  }, 'unknown fields go, runs with the same marks join, empty lines at the end go');
+  for (const junk of [null, undefined, 'text', 42, [], { blocks: 'x' }, { blocks: [null, 3] }]) assert.deepEqual(cleanNote(junk).blocks.filter((b) => b.runs.length), []);
+  const huge = cleanNote({ blocks: Array.from({ length: 1000 }, () => ({ runs: [{ t: 'x'.repeat(100) }] })) });
+  assert.ok(huge.blocks.length <= 300 && noteText(huge).replace(/\n/g, '').length <= 8000, 'a note has a longest length');
+  const once = cleanNote(dirty);
+  assert.deepEqual(cleanNote(once), once, 'cleaning a clean note changes nothing');
+});
+
+test('a note is drawn from its data, so nothing typed into it can become markup', () => {
+  const note = {
+    blocks: [
+      { runs: [{ t: '<script>alert(1)</script> & "quotes"', b: 1 }] },
+      { list: 1, runs: [{ t: 'one' }] }, { list: 1, align: 'right', runs: [{ t: 'two', i: 1, u: 1 }] },
+      { runs: [] },
+      { align: 'center" onclick="x', runs: [{ t: 'end' }] },
+    ],
+  };
+  assert.equal(noteHtml(note),
+    '<p><b>&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot;</b></p><ul><li>one</li><li style="text-align:right"><i><u>two</u></i></li></ul><p><br></p><p>end</p>');
+  assert.equal(noteHtml({ blocks: [] }), '');
+  assert.equal(noteText(note), '<script>alert(1)</script> & "quotes"\none\ntwo\n\nend');
+  assert.ok(sameNote(note, { ...cleanNote(note), updated: 'whenever' }) && !sameNote(note, { blocks: note.blocks.slice(1) }));
+});
+
+// Just enough of a DOM for readNote(): what a browser's editor leaves behind, built by hand.
+const el = (tagName, style, ...kids) => ({ nodeType: 1, tagName, style: style || {}, getAttribute: (n) => (style && style[`@${n}`]) || null, childNodes: kids.map((k) => (typeof k === 'string' ? { nodeType: 3, nodeValue: k } : k)) });
+test('the editor is read back as a note, whatever markup the browser or a paste left in it', () => {
+  const box = el('DIV', null,
+    el('P', null, el('B', null, 'Publix'), ' run'),
+    el('UL', null, el('LI', null, 'milk'), el('LI', { textAlign: 'right' }, el('SPAN', { fontWeight: '700', fontStyle: 'italic', textDecorationLine: 'underline' }, 'eggs'))),
+    el('DIV', { textAlign: 'center' }, el('STRONG', null, el('EM', null, 'love'), el('SPAN', { fontWeight: 'normal' }, ' you'))),
+    el('P', null, el('BR')),
+    el('H1', { '@align': 'right' }, 'Pasted ', el('A', { '@href': 'javascript:alert(1)' }, 'link'), el('IMG', { '@src': 'x' }), el('SCRIPT', null)),
+    'loose text', el('BR'), 'after a break',
+    el('P', null, el('BR')),
+  );
+  assert.deepEqual(readNote(box), {
+    blocks: [
+      { runs: [{ t: 'Publix', b: 1 }, { t: ' run' }] },
+      { list: 1, runs: [{ t: 'milk' }] },
+      { list: 1, align: 'right', runs: [{ t: 'eggs', b: 1, i: 1, u: 1 }] },
+      { align: 'center', runs: [{ t: 'love', b: 1, i: 1 }, { t: ' you' }] },
+      { runs: [] },
+      { align: 'right', runs: [{ t: 'Pasted link' }] },
+      { runs: [{ t: 'loose text' }] },
+      { runs: [{ t: 'after a break' }] },
+    ],
+  });
+});
+
+test('the phone site: the key out of a pasted household link', () => {
+  assert.equal(keyFrom('https://kellys.example/m?k=abc123'), 'abc123');
+  assert.equal(keyFrom('  https://kellys.example/?at=09:00&k=abc123#calendar \n'), 'abc123');
+  assert.equal(keyFrom('https://kellys.example/lists?k=a%2Bb'), 'a+b');
+  assert.equal(keyFrom('abc123'), 'abc123', 'the key by itself will do');
+  for (const not of ['', '   ', 'https://kellys.example/m', 'two words', 'k=', null, undefined]) assert.equal(keyFrom(not), '', String(not));
+});
+
+test('saved settings sit over the defaults, and a field from an older version is left behind', () => {
+  const s = withDefaults({ appearance: { theme: 'sage', mode: 'dark' }, screen: { dimPhotos: false }, general: { place: { name: 'Marietta, Georgia' } } });
+  assert.deepEqual(s.appearance, { mode: 'dark' });
+  assert.equal(s.screen.dimPhotos, false);
+  assert.equal(s.screen.quietFrom, '21:30');
+  assert.equal(s.general.place.name, 'Marietta, Georgia');
+  assert.ok(s.general.place.tz, 'the rest of the place comes from the defaults');
+  assert.deepEqual(withDefaults({}).appearance, { mode: 'auto' });
+});

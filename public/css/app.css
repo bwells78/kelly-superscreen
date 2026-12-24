@@ -1,0 +1,78 @@
+/* Pieces of the running screen that the mockups don't show: sheets, toasts, quiet hours, first-run setup.
+   They're built only from the design system's tokens and components. */
+.rail .nav { cursor: default; }
+.hdr .status .wx { cursor: default; }
+
+/* Motion (see js/motion.js). Only transform and opacity animate, and nothing inside .body does, because .body
+   carries the drop-shadow filter. A view is a compositor layer of its own, so moving or fading it repaints nothing.
+   The hint must stay `opacity` alone: with `transform` in it, Chromium stops snapping the layer's text to whole
+   pixels, and every letter in the view is drawn slightly differently. */
+.view { will-change: opacity; }
+/* A view on its way out: it can't be touched, and one dissolving into its own next state drops its shadow, so the
+   shadow of the view underneath isn't doubled while both show. */
+.view[inert] { pointer-events: none; }
+.view[data-out="dissolve"] .body { filter: none; }
+/* A box laid over part of a view for something to animate in (made by overlay() in js/motion.js). */
+.fx { position: absolute; display: flex; flex-direction: column; pointer-events: none; }
+.fx-fade { will-change: opacity; }
+.fx-fade.wait { opacity: 0; }
+/* Pressing a rail button, a photo viewer arrow or one of Home's photo arrows dips its icon: the only touch feedback
+   that is motion. */
+[data-motion="full"] .nav .i, [data-motion="full"] .v-nav .i, [data-motion="full"] .photo-step .i { transition: transform .12s cubic-bezier(.2, 0, 0, 1); }
+[data-motion="full"] .nav:active .i, [data-motion="full"] .v-nav:active .i, [data-motion="full"] .photo-step > :active .i { transform: scale(.86); }
+/* Asked for less motion: the toast fades without sliding. Asked for none: nothing eases. */
+[data-motion="reduced"] .toast { transform: translate(-50%, 0); }
+[data-motion="off"] *, [data-motion="off"] *::after { transition: none !important; }
+
+/* Sheets: one panel centred over a scrim. While a sheet fades away it is still drawn but can't be touched. */
+.sheet { display: none; position: absolute; inset: 0; z-index: 20; align-items: center; justify-content: center; }
+.sheet.on, .sheet.closing { display: flex; }
+.sheet.closing { pointer-events: none; }
+.sheet-scrim { position: absolute; inset: 0; background: var(--scrim); will-change: opacity; }
+.sheet-pos { position: relative; }
+.sheet-box { width: 640px; max-height: 960px; display: flex; flex-direction: column; filter: none; background: var(--paper); }
+.sheet-box.wide { width: 880px; }
+.sheet-box .row { padding: 0; }
+.sheet-box .field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--ink); }
+.sheet-box .field input::placeholder { color: var(--ink-3); }
+.sheet-act { display: flex; gap: var(--sp-2); margin-top: var(--sp-6); }
+.sheet-act .btn--accent, .sheet-act .btn--ink { flex: 1; }
+.sheet-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
+.sheet-chips .chip { height: 48px; border-radius: var(--r-ctl); }
+.sheet-note { margin-top: var(--sp-3); }
+.sheet-err { margin-top: var(--sp-3); color: var(--accent-text); font-weight: 600; }
+.sheet-scroll { overflow-y: auto; min-height: 0; margin: 0 calc(-1 * var(--pad)); padding: 0 var(--pad); }
+.sheet .opt { width: 100%; }
+.sheet-th { width: 134px; height: 134px; border-radius: var(--r-thumb); overflow: hidden; background: var(--inset-2); }
+.sheet-th img { width: 100%; height: 100%; object-fit: cover; }
+.sheet .opt .i.ok { font-size: 24px; color: var(--accent-text); margin-left: auto; stroke-width: 2.5; }
+
+/* Toast: a short message along the bottom, sometimes with Undo. */
+.toast { position: absolute; left: 50%; bottom: 40px; z-index: 30; transform: translate(-50%, 24px); opacity: 0; pointer-events: none;
+  min-height: var(--tap-lg); padding: 0 var(--sp-6); border-radius: var(--r-ctl); display: flex; align-items: center; gap: var(--sp-6);
+  background: var(--ink); color: var(--paper); font-weight: 500; white-space: nowrap; transition: opacity .2s, transform .2s; }
+.toast.act { padding-right: var(--sp-1); }
+.toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast .btn { background: rgb(var(--ink-rgb) / 0); color: var(--paper); box-shadow: none; }
+
+/* Quiet hours: the screen dims until it's touched. It dims slowly and wakes quickly. */
+.quiet { position: absolute; inset: 0; z-index: 40; background: #000; opacity: 0; pointer-events: none; transition: opacity .2s linear; }
+.quiet.on { opacity: .72; pointer-events: auto; transition-duration: .4s; }
+.dim-photos .photo img, .dim-photos .mem img { filter: brightness(.6); }
+
+.setup { position: absolute; inset: 0; z-index: 50; background: var(--canvas-b); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-4); }
+.setup[hidden] { display: none; }
+
+/* Sending from a phone: the QR code block from Settings, also used in sheets. */
+.send { display: grid; grid-template-columns: 144px minmax(0, 1fr); column-gap: var(--sp-5); align-items: center; }
+.qr { width: 144px; height: 144px; border-radius: var(--r-ctl); background: #fff; padding: 10px; color: #1B2838; }
+.qr svg { display: block; width: 100%; height: 100%; }
+.qr.wait { background: var(--inset); }
+.qr.done { background: var(--ok-soft); color: var(--ok); display: grid; place-items: center; }
+.qr.done .i { font-size: 64px; stroke-width: 2; }
+.code { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+.code b { height: 40px; padding: 0 var(--sp-3); border-radius: var(--r-inner); background: var(--inset); display: inline-flex; align-items: center; font-weight: 600; letter-spacing: .08em; }
+
+/* Scrolling lists move with a finger; no scroll bars on the wall. */
+[data-scroll] { overflow-y: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+[data-scroll]::-webkit-scrollbar { display: none; }

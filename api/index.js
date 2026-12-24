@@ -1,27 +1,25 @@
 // Single API function. vercel.json rewrites /api/<path> here as ?path=<path>.
-import { timingSafeEqual } from 'node:crypto';
-import { sql, cached, cacheGet, ensureSchema } from '../lib/db.js';
-import { loadCalendars, laneEvents, todayInTz } from '../lib/calendar.js';
+import { timingSafeEqual, createHash } from 'node:crypto';
+import { sql, cacheSet, cachedWithMeta, ensureSchema } from '../lib/db.js';
+import { loadCalendar, eventsBetween, previewCalendar, todayInTz } from '../lib/calendar.js';
 import { loadWeather } from '../lib/weather.js';
-import { jokeOfTheDay } from '../lib/joke.js';
-import { loadAlbum } from '../lib/photos.js';
-import { postNote, activeNotes, dismissNote } from '../lib/notes.js';
-import { upcomingBirthdays, saveBirthdays, allBirthdays, deleteBirthday } from '../lib/birthdays.js';
+import { loadAlbum, previewAlbum } from '../lib/photos.js';
+import { saveBirthdays, allBirthdays, deleteBirthday } from '../lib/birthdays.js';
+import { buildCountdowns } from '../lib/countdowns.js';
 import { listItems, addItem, toggleItem, deleteItem, clearChecked, useTodoist } from '../lib/lists.js';
-import { PEOPLE, FAMILY, COUNTDOWNS, USUALS, CHORES, TZ, HOME, HOUSEHOLD } from '../lib/config.js';
+import { loadSettings, saveSetting, sourceUrl, sourceInfo, switchSource, undoSource } from '../lib/settings.js';
+import { loadNote, saveNote } from '../lib/note.js';
+import { verseFor, lookupVerse, builtInText, TRANSLATIONS } from '../lib/verses.js';
+import { startPairing, pairingInfo, submitPairing, typedPairing, getPairing, savePreview, finishPairing, cleanCode, KINDS, claimPhone, phoneSession, phoneChanged } from '../lib/pairing.js';
+import { holidayOn } from '../public/js/holidays.js';
+import { PEOPLE, USUALS } from '../lib/config.js';
 
 const MIN = 60000;
+const DAY = 86400000;
 const VERSION = process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || 'dev';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
-
-// Your AI assistant gets its own key that can only post notes (see docs/ai-inbox.md).
-function inboxAuthorized(request, url) {
-  const given = Buffer.from((request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') || url.searchParams.get('k') || '');
-  const expected = Buffer.from(process.env.INBOX_TOKEN || '');
-  return expected.length > 0 && given.length === expected.length && timingSafeEqual(given, expected);
-}
 
 function authorized(request) {
   const header = request.headers.get('authorization') || '';
@@ -33,108 +31,362 @@ function authorized(request) {
 }
 
 const settle = async (p, fallback = null) => { try { return await p; } catch (err) { console.error(err.message); return fallback; } };
+const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
+const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+
+// ── data loaders, cached in frame_cache ──────────────────────────────────────
+const calKey = (url) => `cal:${hash(url)}`;
+const albumKey = (url) => `album:${hash(url)}`;
+const EMPTY = { data: null, ok: false, updated: null };
+
+function calendarData(stored) {
+  const url = sourceUrl(stored, 'calendar');
+  return url ? settle(cachedWithMeta(calKey(url), 10 * MIN, () => loadCalendar(url)), { ...EMPTY, error: 'Couldn’t reach the calendar.' }) : EMPTY;
+}
+
+// Apple's image addresses expire, so the album list is refreshed well inside their lifetime.
+function albumData(stored) {
+  const url = sourceUrl(stored, 'photos');
+  return url ? settle(cachedWithMeta(albumKey(url), 40 * MIN, () => loadAlbum(url)), { ...EMPTY, error: 'Couldn’t reach the album.' }) : EMPTY;
+}
+
+function weatherData(settings) {
+  const { lat, lon, tz } = settings.general.place;
+  const units = settings.general.units;
+  const dayLabel = (d) => holidayOn(d) || new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  return settle(cachedWithMeta(`wx:${lat},${lon},${units}`, 15 * MIN, () => loadWeather({ lat, lon, tz, units, dayLabel })), EMPTY);
+}
+
+const customVerses = () => sql`SELECT id, ref, text, translation, who, show, to_char(show_date, 'YYYY-MM-DD') AS show_date, label
+                               FROM frame_verses ORDER BY id`;
+const flagRows = () => sql`SELECT kind, key FROM frame_flags WHERE kind IN ('photo', 'hidden')`;
+
+function sources(stored, cal, album) {
+  const c = sourceInfo(stored, 'calendar');
+  const p = sourceInfo(stored, 'photos');
+  return {
+    calendar: { ...c, name: c.name || cal.data?.name || '', ok: cal.ok, checked: cal.updated, error: cal.ok ? '' : cal.error || '' },
+    photos: { ...p, name: p.name || album.data?.name || '', ok: album.ok, checked: album.updated, error: album.ok ? '' : album.error || '', count: album.data?.photos?.length || 0 },
+  };
+}
 
 async function state() {
-  const today = todayInTz();
-  const birthdays = await settle(upcomingBirthdays(today), []);
-  const [cal, weather, joke, items, photos, lanes, notes] = await Promise.all([
-    settle(cached('calendars', 10 * MIN, loadCalendars), { byCal: {}, errors: ['calendar unavailable'] }),
-    settle(cached('weather', 15 * MIN, loadWeather)),
-    settle(jokeOfTheDay(today)),
-    settle(listItems(), []),
-    process.env.ALBUM_URL ? settle(cached('photos', 6 * 60 * MIN, () => loadAlbum(process.env.ALBUM_URL)), []) : [],
-    settle(sql`SELECT uid, lane FROM frame_lanes`, []),
-    settle(activeNotes(), { digest: null, reminders: [] }),
+  const { settings, stored } = await loadSettings();
+  const tz = settings.general.place.tz;
+  const today = todayInTz(tz);
+  const [cal, album, weather, note, flags, custom, birthdays] = await Promise.all([
+    calendarData(stored), albumData(stored), weatherData(settings),
+    settle(loadNote(), { blocks: [], updated: null }), settle(flagRows(), []), settle(customVerses(), []), settle(allBirthdays(), []),
   ]);
+  const verse = verseFor(today, settings.general.translation, custom, stored.verse_pin);
   return {
-    version: VERSION, today, tz: TZ, place: HOME.name, household: HOUSEHOLD,
-    people: PEOPLE, family: FAMILY,
-    events: laneEvents(cal.byCal || {}, Object.fromEntries(lanes.map((r) => [r.uid, r.lane]))),
-    calendars: { configured: cal.configured || 0, errors: cal.errors || [] },
-    weather, items, usuals: USUALS, chores: CHORES, listsLive: useTodoist(),
-    joke: joke && { setup: joke.setup, punchline: joke.punchline, emoji: joke.emoji },
-    countdowns: COUNTDOWNS.filter((c) => c.date >= today),
-    photos, notes,
-    birthdays: birthdays.map(({ name, date, in: n, turns }) => ({ name, date, in: n, turns })),
+    version: VERSION, today, tz,
+    people: PEOPLE,
+    settings, sources: sources(stored, cal, album),
+    translations: Object.entries(TRANSLATIONS).map(([id, t]) => ({ id, ...t })),
+    events: cal.data ? eventsBetween(cal.data.events, addDays(today, -1), addDays(today, 15)) : [],
+    weather: weather.data ? { ...weather.data, checked: weather.updated } : null,
+    note,
+    countdowns: buildCountdowns(today, { birthdays, countdowns: settings.countdowns }),
+    birthdays: birthdays.map(({ name, month, day, year }) => ({ name, month, day, year })),
+    photos: album.data?.photos || [],
+    flags: { fav: flags.filter((f) => f.kind === 'photo').map((f) => f.key), hidden: flags.filter((f) => f.kind === 'hidden').map((f) => f.key) },
+    verse: { ...verse, fav: !!(await settle(sql`SELECT 1 FROM frame_flags WHERE kind = 'verse' AND key = ${verse.ref}`, [])).length },
   };
+}
+
+async function versesPage(from) {
+  const { settings, stored } = await loadSettings();
+  const today = todayInTz(settings.general.place.tz);
+  const start = isYmd(from) && from <= today ? (from < addDays(today, -400) ? addDays(today, -400) : from) : addDays(today, -30);
+  const [custom, favRows] = await Promise.all([customVerses(), sql`SELECT key, data FROM frame_flags WHERE kind = 'verse' ORDER BY created DESC`]);
+  const t = settings.general.translation;
+  const days = [];
+  for (let d = today; d >= start; d = addDays(d, -1)) days.push(verseFor(d, t, custom, stored.verse_pin));
+  const favs = new Set(favRows.map((r) => r.key));
+  return {
+    today, translation: TRANSLATIONS[t].abbr, pin: stored.verse_pin || null,
+    days: days.map((v) => ({ ...v, fav: favs.has(v.ref) })),
+    favorites: favRows.map((r) => ({ ref: r.key, text: builtInText(r.key, t) || r.data?.text || '', date: r.data?.date || '', kind: r.data?.kind || 'daily', fav: true })),
+    ours: custom.map(({ id, ref, text, translation, who, show, show_date, label }) => ({ id, ref, text, translation, who, show, date: show_date, label })),
+  };
+}
+
+// The phone (or the on-screen box) sent something: check it once and keep what it found.
+async function checkPairing(row, settings) {
+  if (row.preview) return row.preview;
+  let preview;
+  try {
+    if (row.kind === 'calendar') {
+      const cal = await loadCalendar(row.value);
+      await cacheSet(calKey(row.value), cal);
+      preview = { ok: true, ...previewCalendar(cal) };
+    } else if (row.kind === 'photos') {
+      const album = await loadAlbum(row.value);
+      await cacheSet(albumKey(row.value), album);
+      preview = { ok: true, ...previewAlbum(album) };
+    } else {
+      preview = { ok: true, ...(await lookupVerse(row.value, settings.general.translation)), translation: TRANSLATIONS[settings.general.translation].abbr };
+    }
+  } catch (err) {
+    preview = { ok: false, error: err.message };
+  }
+  await savePreview(row.code, preview);
+  return preview;
+}
+
+async function pairStatus(code) {
+  const row = await getPairing(code);
+  if (!row) return { status: 'expired' };
+  if (!row.submitted) return { status: new Date(row.expires) < new Date() ? 'expired' : 'waiting', expires: row.expires };
+  if (row.kind === 'settings') return { status: new Date(row.expires) < new Date() ? 'ended' : 'claimed', kind: row.kind, device: row.device, submitted: row.submitted, changed: row.preview?.changed || '' };
+  const { settings } = await loadSettings();
+  const preview = await checkPairing(row, settings);
+  return { status: preview.ok ? 'found' : 'error', kind: row.kind, device: row.device, submitted: row.submitted, preview };
+}
+
+async function body(request) {
+  try { return await request.json(); } catch { return {}; }
+}
+
+async function geocode(query) {
+  const q = String(query || '').trim().slice(0, 80);
+  if (q.length < 2) return { places: [] };
+  const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&format=json&name=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(8000) });
+  const j = res.ok ? await res.json() : {};
+  return { places: (j.results || []).map((r) => ({ name: [r.name, r.admin1 || r.country].filter(Boolean).join(', '), country: r.country_code, lat: r.latitude, lon: r.longitude, tz: r.timezone })) };
+}
+
+// ── settings from a phone ────────────────────────────────────────────────────
+// The phone page sees and changes only these settings, plus birthdays. Never the links, events or photos.
+const PHONE_KEYS = ['general', 'screen', 'countdowns'];
+
+async function phoneData(expires) {
+  const { settings } = await loadSettings();
+  const birthdays = await settle(allBirthdays(), []);
+  return {
+    today: todayInTz(settings.general.place.tz), expires,
+    settings: { appearance: settings.appearance, general: settings.general, screen: settings.screen, countdowns: settings.countdowns },
+    birthdays: birthdays.map(({ name, month, day, year }) => ({ name, month, day, year })),
+    translations: Object.entries(TRANSLATIONS).map(([id, t]) => ({ id, ...t })),
+  };
+}
+
+async function phoneRoute(path, request, url, POST) {
+  await ensureSchema();
+  if (path === 'phone/claim' && POST) {
+    const { code } = await body(request);
+    try {
+      const { session, expires } = await claimPhone(code, request.headers.get('user-agent') || '');
+      return json({ session, ...(await phoneData(expires)) });
+    } catch (err) { return json({ error: err.message }, 400); }
+  }
+  const row = await phoneSession(request.headers.get('x-phone-session'));
+  if (!row) return json({ error: 'This page has timed out. Scan the code on the screen again.' }, 401);
+  const expires = new Date(row.expires).toISOString();
+  if (path === 'phone/state' && !POST) return json(await phoneData(expires));
+  if (path === 'phone/geocode' && !POST) return json(await geocode(url.searchParams.get('q')));
+  if (path === 'phone/settings' && POST) {
+    const { key, value } = await body(request);
+    if (!PHONE_KEYS.includes(key)) return json({ error: 'bad setting' }, 400);
+    await saveSetting(key, value);
+    await phoneChanged(row.code);
+    return json(await phoneData(expires));
+  }
+  if (path === 'phone/birthdays' && POST) {
+    const b = await body(request);
+    if (b.delete) await deleteBirthday(String(b.delete));
+    if (Array.isArray(b.birthdays)) await saveBirthdays(b.birthdays);
+    await phoneChanged(row.code);
+    return json(await phoneData(expires));
+  }
+  if (path === 'phone/done' && POST) {
+    await finishPairing(row.code);
+    return json({ ok: true });
+  }
+  return json({ error: 'not found' }, 404);
 }
 
 export default {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.searchParams.get('path') || '';
+    const POST = request.method === 'POST';
     if (path === 'version') return json({ version: VERSION });
-    if (path === 'inbox' && request.method === 'POST') {
-      if (!inboxAuthorized(request, url)) return json({ error: 'unauthorized' }, 401);
+
+    // The phone page: no key, only a short-lived code. It can send one value and learn nothing back.
+    if (path === 'pair/info' || path === 'pair/submit') {
       try {
         await ensureSchema();
-        const ct = request.headers.get('content-type') || '';
-        const body = ct.includes('json') ? await request.json() : Object.fromEntries(await request.formData());
-        const id = await postNote(body);
-        if (!ct.includes('json')) return new Response('<!doctype html><meta name=viewport content="width=device-width"><body style="font:20px system-ui;padding:40px">Posted to the screen. ✓</body>', { headers: { 'Content-Type': 'text/html' } });
-        return json({ ok: true, id });
+        if (path === 'pair/info') return json(await pairingInfo(url.searchParams.get('c')));
+        if (!POST) return json({ error: 'not found' }, 404);
+        const b = await body(request);
+        return json(await submitPairing(b.code, b.value, request.headers.get('user-agent') || ''));
       } catch (err) { return json({ error: err.message }, 400); }
     }
+    // The phone settings page: a session from a claimed code instead of the screen's key.
+    if (path.startsWith('phone/')) {
+      try { return await phoneRoute(path, request, url, POST); } catch (err) { console.error(err); return json({ error: err.message }, 400); }
+    }
+
     if (!authorized(request)) return json({ error: 'unauthorized' }, 401);
 
     try {
       // List calls go straight to Todoist; skipping the schema check keeps them off the database.
       if (!(path.startsWith('items') && useTodoist())) await ensureSchema();
-      if (path === 'state' && request.method === 'GET') return json(await state());
-      if (path === 'items' && request.method === 'GET') return json({ items: await listItems() });
+      if (path === 'state' && !POST) return json(await state());
 
-      if (path === 'items' && request.method === 'POST') {
-        const { list, text } = await request.json();
+      // ── shopping and to-do (the phone lists page) ──
+      if (path === 'items' && !POST) return json({ items: await listItems() });
+      // The phone lists page asks once when it opens; after that it refreshes with items alone.
+      if (path === 'lists' && !POST) {
+        const [{ settings }, items] = await Promise.all([loadSettings(), listItems()]);
+        return json({ items, usuals: USUALS, name: settings.general.name });
+      }
+      if (path === 'items' && POST) {
+        const { list, text } = await body(request);
         const clean = String(text || '').trim().slice(0, 120);
         if (!['shopping', 'todo'].includes(list) || !clean) return json({ error: 'bad item' }, 400);
         await addItem(list, clean); // no-op if it's already on the list
         return json({ items: await listItems() });
       }
-      if (path === 'items/toggle' && request.method === 'POST') {
-        const { id } = await request.json();
-        await toggleItem(String(id));
+      if (path === 'items/toggle' && POST) {
+        await toggleItem(String((await body(request)).id));
         return json({ items: await listItems() });
       }
-      if (path === 'items/clear' && request.method === 'POST') {
-        const { list } = await request.json();
+      if (path === 'items/clear' && POST) {
+        const { list } = await body(request);
         if (!['shopping', 'todo'].includes(list)) return json({ error: 'bad list' }, 400);
         await clearChecked(list);
         return json({ items: await listItems() });
       }
-      if (path === 'items/delete' && request.method === 'POST') {
-        const { id } = await request.json();
-        await deleteItem(String(id));
+      if (path === 'items/delete' && POST) {
+        await deleteItem(String((await body(request)).id));
         return json({ items: await listItems() });
       }
-      if (path === 'notes/dismiss' && request.method === 'POST') {
-        const { id } = await request.json();
-        await dismissNote(id);
-        return json({ notes: await activeNotes() });
+
+      // ── the household note ──
+      if (path === 'note' && POST) return json({ note: await saveNote((await body(request)).note) });
+
+      // ── calendar ──
+      if (path === 'calendar' && !POST) {
+        const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+        if (!isYmd(from) || !isYmd(to) || from > to) return json({ error: 'bad range' }, 400);
+        const { stored } = await loadSettings();
+        const cal = await calendarData(stored);
+        return json({ events: cal.data ? eventsBetween(cal.data.events, from, to) : [] });
       }
-      if (path === 'lane' && request.method === 'POST') {
-        const { uid, lane, title } = await request.json();
-        if (!uid) return json({ error: 'missing uid' }, 400);
-        if (lane === 'auto') await sql`DELETE FROM frame_lanes WHERE uid = ${uid}`;
-        else if (PEOPLE.some((p) => p.id === lane)) {
-          await sql`INSERT INTO frame_lanes (uid, lane, title) VALUES (${uid}, ${lane}, ${String(title || '').slice(0, 200)})
-                    ON CONFLICT (uid) DO UPDATE SET lane = EXCLUDED.lane, updated = now()`;
-        } else return json({ error: 'bad lane' }, 400);
+
+      // ── settings ──
+      if (path === 'settings' && POST) {
+        const { key, value } = await body(request);
+        await saveSetting(String(key), value);
         return json(await state());
       }
-      if (path === 'birthdays' && request.method === 'GET') return json({ birthdays: await allBirthdays() });
-      if (path === 'birthdays' && request.method === 'POST') {
-        const body = await request.json();
-        if (body.delete) await deleteBirthday(String(body.delete));
-        if (Array.isArray(body.birthdays)) await saveBirthdays(body.birthdays);
-        return json({ birthdays: await allBirthdays() });
+      if (path === 'geocode' && !POST) return json(await geocode(url.searchParams.get('q')));
+
+      // ── sending a link from a phone, checking it and switching ──
+      if (path === 'pair/start' && POST) {
+        const { kind } = await body(request);
+        const { code, expires } = await startPairing(kind);
+        return json({ code, expires, url: `${url.origin}/${kind === 'settings' ? 'phone' : 'pair'}?c=${code}` });
       }
-      if (path === 'refresh' && request.method === 'POST') {
-        await sql`DELETE FROM frame_cache WHERE key IN ('calendars', 'weather', 'photos')`;
+      if (path === 'pair/status' && !POST) return json(await pairStatus(url.searchParams.get('c')));
+      if (path === 'pair/typed' && POST) {
+        const { kind, value } = await body(request);
+        if (!KINDS.includes(kind) || kind === 'settings') return json({ error: 'bad kind' }, 400);
+        try {
+          const code = await typedPairing(kind, value);
+          return json({ code, ...(await pairStatus(code)) });
+        } catch (err) { return json({ status: 'error', preview: { ok: false, error: err.message } }); }
+      }
+      if (path === 'source/use' && POST) {
+        const row = await getPairing(cleanCode((await body(request)).code));
+        if (!row?.submitted || !row.preview?.ok || !['calendar', 'photos'].includes(row.kind)) return json({ error: 'Send the link again.' }, 400);
+        const { stored } = await loadSettings();
+        const current = row.kind === 'calendar' ? await calendarData(stored) : await albumData(stored);
+        await switchSource(stored, row.kind, row.value, row.preview.name, current.data?.name);
+        await finishPairing(row.code);
         return json(await state());
       }
-      if (path === 'debug') {
-        const cal = await cacheGet('calendars');
-        return json({ calendars: cal && { updated: cal.updated, errors: cal.data.errors, counts: Object.fromEntries(Object.entries(cal.data.byCal).map(([k, v]) => [k, v.length])) } });
+      if (path === 'source/undo' && POST) {
+        const { kind } = await body(request);
+        if (!['calendar', 'photos'].includes(kind)) return json({ error: 'bad kind' }, 400);
+        const { stored } = await loadSettings();
+        await undoSource(stored, kind);
+        return json(await state());
+      }
+
+      // ── verses ──
+      if (path === 'verses' && !POST) return json(await versesPage(url.searchParams.get('from')));
+      if (path === 'verses/lookup' && POST) {
+        const { settings } = await loadSettings();
+        try {
+          const found = await lookupVerse((await body(request)).ref, settings.general.translation);
+          return json({ ...found, translation: TRANSLATIONS[settings.general.translation].abbr });
+        } catch (err) { return json({ error: err.message }, 400); }
+      }
+      if (path === 'verses/fav' && POST) {
+        const { ref, on, text, date, kind } = await body(request);
+        if (!ref) return json({ error: 'missing ref' }, 400);
+        if (on) await sql`INSERT INTO frame_flags (kind, key, data) VALUES ('verse', ${String(ref).slice(0, 60)}, ${JSON.stringify({ text: String(text || '').slice(0, 800), date, kind })}) ON CONFLICT DO NOTHING`;
+        else await sql`DELETE FROM frame_flags WHERE kind = 'verse' AND key = ${ref}`;
+        return json(await versesPage());
+      }
+      if (path === 'verses/pin' && POST) {
+        const { ref, text, who, translation, on } = await body(request);
+        const { settings } = await loadSettings();
+        const today = todayInTz(settings.general.place.tz);
+        const value = on ? { ref: String(ref).slice(0, 60), text: String(text || '').slice(0, 800), who: String(who || '').slice(0, 40), translation: String(translation || '').slice(0, 10), from: today, until: addDays(today, 6) } : null;
+        if (value) await sql`INSERT INTO frame_settings (key, value) VALUES ('verse_pin', ${JSON.stringify(value)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated = now()`;
+        else await sql`DELETE FROM frame_settings WHERE key = 'verse_pin'`;
+        return json(await versesPage());
+      }
+      if (path === 'verses/add' && POST) {
+        const b = await body(request);
+        const ref = String(b.ref || '').trim().slice(0, 60), text = String(b.text || '').trim().slice(0, 800);
+        const show = ['mix', 'date', 'today'].includes(b.show) ? b.show : 'mix';
+        if (!ref || !text) return json({ error: 'Look up a verse first.' }, 400);
+        if (show !== 'mix' && !isYmd(b.date)) return json({ error: 'Pick a date.' }, 400);
+        await sql`INSERT INTO frame_verses (ref, text, translation, who, show, show_date, label)
+                  VALUES (${ref}, ${text}, ${String(b.translation || '').slice(0, 10)}, ${String(b.who || '').slice(0, 40)}, ${show}, ${show === 'mix' ? null : b.date}, ${String(b.label || '').slice(0, 60) || null})`;
+        return json(await versesPage());
+      }
+      if (path === 'verses/delete' && POST) {
+        await sql`DELETE FROM frame_verses WHERE id = ${Number((await body(request)).id)}`;
+        return json(await versesPage());
+      }
+
+      // ── photos ──
+      if (path === 'photos/flag' && POST) {
+        const { id, kind, on } = await body(request);
+        if (!['photo', 'hidden'].includes(kind) || !id) return json({ error: 'bad flag' }, 400);
+        if (on) await sql`INSERT INTO frame_flags (kind, key) VALUES (${kind}, ${String(id).slice(0, 80)}) ON CONFLICT DO NOTHING`;
+        else await sql`DELETE FROM frame_flags WHERE kind = ${kind} AND key = ${String(id)}`;
+        const rows = await flagRows();
+        return json({ fav: rows.filter((f) => f.kind === 'photo').map((f) => f.key), hidden: rows.filter((f) => f.kind === 'hidden').map((f) => f.key) });
+      }
+
+      // ── birthdays ──
+      if (path === 'birthdays' && !POST) return json({ birthdays: await allBirthdays() });
+      if (path === 'birthdays' && POST) {
+        const b = await body(request);
+        if (b.delete) await deleteBirthday(String(b.delete));
+        if (Array.isArray(b.birthdays)) await saveBirthdays(b.birthdays);
+        return json(await state());
+      }
+
+      if (path === 'refresh' && POST) {
+        const { settings, stored } = await loadSettings();
+        const { lat, lon } = settings.general.place;
+        const keys = [`wx:${lat},${lon},${settings.general.units}`];
+        for (const kind of ['calendar', 'photos']) {
+          const u = sourceUrl(stored, kind);
+          if (u) keys.push(kind === 'calendar' ? calKey(u) : albumKey(u));
+        }
+        await sql`DELETE FROM frame_cache WHERE key = ANY(${keys})`;
+        return json(await state());
       }
       return json({ error: 'not found' }, 404);
     } catch (err) {

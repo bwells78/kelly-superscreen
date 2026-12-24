@@ -1,0 +1,104 @@
+/* Home. The header and the body share one three-column grid: 716 / 636 / 384. */
+.v-home .hdr, .v-home .body { display: grid; grid-template-columns: 716px 636px 384px; gap: var(--gap); }
+.v-home .hdr > * { display: flex; align-items: center; height: var(--band); min-width: 0; }
+
+/* Header band (24 to 80px from the top of the screen; the photo starts at 96). Everything in it is centred on
+   y = 48, halfway between the top of the screen and the top of the photo. The 60px digits are 44.4px tall and the
+   wordmark's tallest letter rises 44.2px above its baseline, so both stand on one baseline at y = 70, 10px above the
+   bottom of the band; the lockups run from the top of the digits (a cap height, 43.6px) down to it. */
+.v-home .hdr { --base: 10px; }
+.v-home .hdr > * { align-items: flex-end; padding-bottom: var(--base); }
+.v-home .fig { font-size: var(--fs-7); font-weight: 600; letter-spacing: -.04em; margin-left: -3px; }
+.v-home .fig small { font-size: var(--fs-3); letter-spacing: 0; color: var(--ink-3); margin-left: var(--sp-2); }
+.v-home .hdr .lock { height: calc(var(--fs-7) * var(--cap)); margin-left: var(--sp-4); }
+/* The time and date end on the right edge of the photo below them, and both lines of the date end there too. */
+.v-home .h-time { padding-bottom: 0; }
+.v-home .h-clock { display: flex; align-items: flex-end; height: 100%; padding-bottom: var(--base); margin-left: auto; }
+.v-home .h-clock .lock { align-items: flex-end; }
+.v-home .h-wx .fig { margin-left: 0; }
+/* The degree sign carries 1px more space on its right than the PM does, so its lockup sits 1px closer. */
+.v-home .h-wx .lock:not(.sun) { margin-left: calc(var(--sp-4) - 1px); }
+/* The weather starts on the line the text of the panel below starts on (the panel's edge plus its padding); the
+   icon's drawing begins 4px inside its box. */
+.v-home .h-wx > .i { font-size: 52px; stroke-width: 1.5; color: var(--ink-2); margin: 0 var(--sp-3) -4px calc(var(--pad) - 4px); }
+.v-home .h-wx .sun { margin-left: var(--sp-8); }
+.v-home .sun .cap { display: flex; align-items: center; gap: var(--sp-2); height: calc(var(--fs-2) * var(--cap)); }
+.v-home .sun .i { font-size: 20px; }
+/* The 56px buttons share the centre line too, so they rise 4px above the band. */
+.v-home .h-tools { justify-content: flex-end; align-items: flex-start; gap: var(--sp-2); padding-bottom: 0; }
+.v-home .h-tools .btn { margin-top: -4px; }
+/* Wordmark: Newsreader in the accent, with a smaller italic "The" set high so its top meets the cap line of the name. */
+.v-home .mark { font-family: var(--font-verse); font-size: var(--fs-7); line-height: var(--band); font-weight: 500; letter-spacing: -.015em; color: var(--accent); white-space: nowrap; flex: none; align-self: stretch; position: relative; top: -10px; }
+.v-home .mark .the { font-size: var(--fs-4); font-style: italic; font-weight: 400; letter-spacing: 0; vertical-align: 21px; margin-right: 5px; }
+
+/* Panels that start with a title row. The note's dialog grows out of the Notes panel, so it has the same padding
+   (notes.css). */
+.v-home .vs, .v-home .wk, .v-home .notes, .v-home .hrs { padding-top: var(--pad-top); }
+
+/* Left: photo, verse, coming up */
+.v-home .photo { height: 548px; flex: none; --c: var(--sq-panel); background: var(--inset-2); }
+.v-home .photo-pic { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.v-home .photo-cap, .v-home .photo-step, .v-home .photo-open { height: 40px; border-radius: var(--r-thumb); background: var(--scrim); color: #fff; display: flex; align-items: center; justify-content: center; }
+.v-home .photo-cap { position: absolute; left: var(--sp-4); bottom: var(--sp-4); padding: 0 var(--sp-3); font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 500; letter-spacing: 0; }
+/* Over the photo's bottom right corner: back and on through the rotation (one control, split by a hairline), then
+   open. Each is 40px to look at and at least 48px by 56px to touch. */
+.v-home .photo-tools { position: absolute; right: var(--sp-4); bottom: var(--sp-4); display: flex; gap: var(--sp-2); }
+.v-home .photo-step > *, .v-home .photo-open { position: relative; display: flex; align-items: center; justify-content: center; }
+.v-home .photo-step > * { width: 44px; height: 40px; }
+.v-home .photo-step > * + * { box-shadow: -1px 0 0 rgba(255, 255, 255, .2); }
+.v-home .photo-open { width: 40px; }
+.v-home .photo-step > *::after, .v-home .photo-open::after { content: ''; position: absolute; top: -8px; bottom: -8px; left: 0; right: 0; }
+.v-home .photo-step > :first-child::after { left: -8px; }
+.v-home .photo-step > :last-child::after { right: -4px; }
+.v-home .photo-open::after { left: -4px; right: -8px; }
+.v-home .photo-tools .i { font-size: 20px; }
+.v-home .photo-step .i { font-size: 22px; stroke-width: 2.25; }
+.v-home .photo-none { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); color: var(--ink-3); }
+.v-home .photo-none .i { font-size: 48px; color: var(--ink-4); }
+.v-home .vs { height: 240px; flex: none; }
+.v-home .vs p { font-size: var(--fs-4); line-height: 38px; }
+.v-home .vs p.fit-1 { font-size: var(--fs-3); line-height: var(--lh-3); }
+.v-home .vs p.fit-2 { font-size: var(--fs-2); line-height: var(--lh-2); }
+/* The counts and their two lines are 98.5px of the panel's 140, centred. */
+.v-home .up { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); align-items: center; white-space: nowrap; padding-top: var(--sp-5); padding-bottom: var(--sp-5); }
+.v-home .up > div { display: flex; flex-direction: column; min-width: 0; }
+.v-home .up > div + div { padding-left: var(--sp-6); box-shadow: inset 1px 0 0 var(--line); }
+.v-home .up-n { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; }
+.v-home .up-n small { font-size: var(--fs-1); font-weight: 500; letter-spacing: 0; color: var(--ink-3); }
+
+/* Centre: this week. Today and the six days after it are one table with three sightlines:
+   dates at 24px, times at 112px, titles at 184px (measured from the panel edge). */
+.v-home .wk { display: flex; flex-direction: column; }
+.v-home .td { flex: none; display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: baseline; margin: 0 -12px; padding: var(--sp-3); }
+.v-home .td-d > .eyebrow { display: block; line-height: 24px; }
+.v-home .day-n { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.v-home .day-n > * { line-height: 24px; }
+.v-home .dl { display: grid; grid-template-columns: 72px minmax(0, 1fr); font-size: var(--fs-1); line-height: 24px; letter-spacing: 0; font-weight: 500; white-space: nowrap; }
+.v-home .dl > :last-child, .v-home .dl.all { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.v-home .dl .tm { font-weight: 400; color: var(--ink-3); }
+.v-home .dl.all { display: block; }
+.v-home .dl.hol { color: var(--accent-text); font-weight: 600; }
+.v-home .dl.more { color: var(--ink-3); font-weight: 600; }
+.v-home .td .dl.early { color: var(--ink-3); font-weight: 400; margin-bottom: var(--sp-1); }
+.v-home .ev { height: 44px; display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: baseline; white-space: nowrap; }
+.v-home .ev > * { line-height: 44px; }
+.v-home .ev > :nth-child(2) { overflow: hidden; text-overflow: ellipsis; min-width: 0; padding-right: var(--sp-3); }
+.v-home .ev + .ev { box-shadow: inset 0 1px 0 var(--line); }
+.v-home .days { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; margin-top: var(--sp-2); }
+.v-home .day { display: grid; grid-template-columns: 76px minmax(0, 1fr) 96px; column-gap: var(--sp-3); align-items: baseline; padding: 12px 0; }
+.v-home .day > div:nth-child(2) { min-width: 0; }
+.v-home .day + .day { box-shadow: inset 0 1px 0 var(--line); }
+.v-home .day-wx { display: flex; flex-direction: column; align-items: flex-end; font-size: var(--fs-1); letter-spacing: 0; white-space: nowrap; }
+.v-home .day-wx > span { display: flex; align-items: center; gap: 6px; line-height: 24px; height: 24px; }
+.v-home .day-wx .i { font-size: 22px; color: var(--ink-2); margin-right: 2px; }
+
+/* Right: the household note (its face is set in notes.css), next 12 hours */
+.v-home .notes { height: 548px; flex: none; }
+.v-home .hrs { flex: 1; display: flex; flex-direction: column; }
+.v-home .hrs p { font-size: var(--fs-1); line-height: 24px; letter-spacing: 0; color: var(--ink-2); }
+.v-home .hrs svg.curve { display: block; width: 336px; height: 180px; margin-top: auto; }
+.v-home .curve text { font: 600 20px var(--font-ui); letter-spacing: -.005em; fill: var(--ink); text-anchor: middle; }
+.v-home .hrs-g { display: grid; grid-template-columns: repeat(5, 1fr); justify-items: center; row-gap: var(--sp-1); margin-top: var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); letter-spacing: 0; }
+.v-home .hrs-g .i { font-size: 28px; color: var(--ink-2); margin-bottom: var(--sp-1); }
+.v-home .hrs-g b { font-weight: 600; color: var(--rain); height: 20px; }
+.v-home .hrs-g span { font-weight: 500; color: var(--ink-3); }

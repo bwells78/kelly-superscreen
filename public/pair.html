@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Send to the Superscreen</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&display=swap">
+<link rel="stylesheet" href="/css/system.css">
+<style>
+  /* The page a phone opens from the screen's QR code: one box and one button. Same tokens as the screen. */
+  body { width: auto; height: auto; min-height: 100vh; overflow: auto; user-select: text; padding: max(24px, env(safe-area-inset-top)) 20px 40px; }
+  main { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-4); }
+  .panel { display: flex; flex-direction: column; gap: var(--sp-4); }
+  h1 { font-size: var(--fs-5); line-height: var(--lh-5); font-weight: 600; letter-spacing: -.022em; }
+  textarea, input { width: 100%; border: 0; outline: 0; border-radius: var(--r-ctl); background: var(--inset); padding: var(--sp-4); font: 500 17px/24px var(--font-ui); color: var(--ink); resize: none; }
+  textarea { min-height: 120px; }
+  input { height: var(--tap-lg); text-transform: uppercase; letter-spacing: .08em; }
+  textarea::placeholder, input::placeholder { color: var(--ink-3); font-weight: 400; }
+  .btn--accent { width: 100%; justify-content: center; }
+  .path b { font-weight: 600; color: var(--ink); }
+  .msg { font-weight: 600; }
+  .msg.bad { color: var(--accent-text); }
+  .done { align-items: flex-start; }
+  .done .i { font-size: 40px; color: var(--ok); stroke-width: 2.25; }
+  .code b { letter-spacing: .08em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <span class="eyebrow">Kelly Superscreen</span>
+  <section class="panel" id="form">
+    <h1 id="title">Send to the screen</h1>
+    <p class="c2 path" id="help"></p>
+    <form id="send" style="display:flex;flex-direction:column;gap:var(--sp-3)">
+      <input id="code" placeholder="Code on the screen" maxlength="7" autocomplete="off" autocapitalize="characters" hidden>
+      <textarea id="value" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <button class="btn btn--accent" type="submit" id="go">Send to the screen</button>
+    </form>
+    <p class="msg" id="msg" hidden></p>
+    <span class="t1 c3 code" id="shows" hidden></span>
+  </section>
+  <section class="panel done" id="done" hidden>
+    <svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+    <h1>Sent</h1>
+    <p class="c2" id="done-t">Look at the screen. It shows what it found in a few seconds.</p>
+  </section>
+</main>
+<script type="module" src="/js/pair-page.js"></script>
+</body>
+</html>

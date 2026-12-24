@@ -1,0 +1,276 @@
+/* Kelly Superscreen · round 3 design system (refines round 2).
+   Built for a 1920×1080 panel (15.6", about 141 px per inch) on Android WebView 106.
+   Uses grid, flex, custom properties, calc() and -webkit-mask only.
+   Avoids :has(), container queries, color-mix(), CSS nesting, @scope, corner-shape, anchor positioning
+   and backdrop-filter (too slow on the RK3326). */
+
+/* ── 1. Tokens ───────────────────────────────────────────────────────────── */
+:root {
+  --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-verse: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+
+  /* Type scale: ratio 1.25 from 16px. Line heights sit on the 4px grid. */
+  --fs-1: 16px;  --lh-1: 20px;   /* caps labels, week rows, captions */
+  --fs-2: 20px;  --lh-2: 28px;   /* body: today's events, list items, controls */
+  --fs-3: 24px;  --lh-3: 32px;   /* panel titles */
+  --fs-4: 30px;  --lh-4: 36px;   /* header lockups, the Home verse */
+  --fs-5: 38px;  --lh-5: 44px;   /* view titles, key figures */
+  --fs-6: 48px;  --lh-6: 56px;   /* wordmark, hero verse, large figures */
+  --fs-7: 60px;  --lh-7: 64px;
+  --fs-8: 76px;  --lh-8: 80px;   /* Home clock and temperature */
+  --fs-9: 96px;  --lh-9: 96px;
+  --fs-10: 120px; --lh-10: 120px; /* Weather view temperature */
+  --cap: .727;                    /* Inter cap height ÷ font size */
+
+  /* Spacing: 4px base. */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
+  --sp-8: 32px; --sp-10: 40px; --sp-12: 48px; --sp-16: 64px;
+
+  /* Layout. */
+  --edge: 24px;      /* margin around the content, on all four sides */
+  --gap: 16px;       /* between panels, and between the header band and the panels */
+  --pad: 24px;       /* inside panels */
+  --pad-top: 20px;   /* above the title row of Home's panels: the row is taller than its letters */
+  --rail: 104px;     /* navigation rail: bleeds to the left, top and bottom edges */
+  --band: 56px;      /* header band: clock digits, buttons and lockups are all exactly this tall */
+  --head: 32px;      /* title row at the top of every panel */
+
+  /* Corners. Squircle sizes are the length of the curve along each edge (about 1.8 × the radius it reads as). */
+  --sq-panel: 28px;  /* reads as about 16px */
+  --sq-tile: 20px;   /* reads as about 11px */
+  --r-ctl: 10px;     /* buttons, fields, segmented controls, rail items (plain radius) */
+  --r-inner: 7px;    /* items inside a control */
+  --r-chip: 6px;     /* tags, checkboxes, small buttons */
+  --r-thumb: 8px;    /* photo thumbnails */
+
+  /* Touch: 48px (8.6 mm on this panel) minimum, 56px for primary controls. */
+  --tap: 48px; --tap-lg: 56px;
+
+  /* Squircle corner tiles: quarter superellipses, exponent 4. */
+  --sq-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M0 100L0.3 66.5L1.3 52.8L2.8 42.5L5.1 34.1L8 27.1L11.6 21L15.9 15.9L21 11.6L27.1 8L34.1 5.1L42.5 2.8L52.8 1.3L66.5 0.3L100 0L100 100L0 100Z'/%3E%3C/svg%3E");
+  --sq-tr: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M0 100L0.3 66.5L1.3 52.8L2.8 42.5L5.1 34.1L8 27.1L11.6 21L15.9 15.9L21 11.6L27.1 8L34.1 5.1L42.5 2.8L52.8 1.3L66.5 0.3L100 0L100 100L0 100Z' transform='matrix(-1 0 0 1 100 0)'/%3E%3C/svg%3E");
+  --sq-br: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M0 100L0.3 66.5L1.3 52.8L2.8 42.5L5.1 34.1L8 27.1L11.6 21L15.9 15.9L21 11.6L27.1 8L34.1 5.1L42.5 2.8L52.8 1.3L66.5 0.3L100 0L100 100L0 100Z' transform='matrix(-1 0 0 -1 100 100)'/%3E%3C/svg%3E");
+  --sq-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cpath d='M0 100L0.3 66.5L1.3 52.8L2.8 42.5L5.1 34.1L8 27.1L11.6 21L15.9 15.9L21 11.6L27.1 8L34.1 5.1L42.5 2.8L52.8 1.3L66.5 0.3L100 0L100 100L0 100Z' transform='matrix(1 0 0 -1 0 100)'/%3E%3C/svg%3E");
+}
+
+/* The look: the picture on Home, blurred right down and washed towards the canvas colour (js/backdrop.js draws it),
+   lies behind every view, and the panels over it are glass. There is no backdrop-filter: the picture is already
+   blurred, so a panel is a see-through fill with a 1px rim of light that follows its squircle. Text on glass has
+   to hold against any photo, so the greys are the ink itself let through at a fixed strength rather than fixed
+   colours: measured against a photo that is black all over and one that is white all over, small grey text keeps
+   4.5:1 or better.
+   --paper is the opaque surface, for the places that need one (sheets, and text or rings drawn on ink), and --ctl
+   is the face of a button. Before the first photo arrives, and on the phone pages, the canvas gradient stands in
+   for the picture.
+   On the screen the accent is taken from the photo too: js/backdrop.js sets --accent, --accent-text, --on-accent
+   and --accent-soft on <html>, at the same brightness whatever the hue. The orange here is what shows until the
+   first photo has loaded, on the phone pages, and if a photo's colours can't be read. */
+html[data-mode="light"] {
+  --canvas-a: #DFE7F0; --canvas-b: #ECE5DF;
+  --panel: rgba(255, 255, 255, .72); --paper: #FFFFFF; --ctl: rgba(255, 255, 255, .78); --inset: rgb(var(--ink-rgb) / .05); --inset-2: rgb(var(--ink-rgb) / .10);
+  --ink-rgb: 20 28 40;
+  --ink: #141C28; --ink-2: rgb(var(--ink-rgb) / .82); --ink-3: rgb(var(--ink-rgb) / .70); --ink-4: rgb(var(--ink-rgb) / .32);
+  --accent: #CA3A00; --accent-text: #9C2A00; --on-accent: #FFFFFF; --accent-soft: rgba(202, 58, 0, .11);
+  --rain: #1857BA; --sunny: #D48806; --ok: #0A6A40; --ok-soft: rgba(10, 106, 64, .13);
+  --wx-sun: #C97A00; --wx-sun-fill: #FFC53D; --wx-cloud: #3F7FD6; --wx-cloud-fill: #E3EEFC;
+  --line: rgb(var(--ink-rgb) / .11);
+  --seg: rgb(var(--ink-rgb) / .08); --seg-on: rgba(255, 255, 255, .92); --seg-shadow: 0 1px 2px rgb(var(--ink-rgb) / .14), 0 0 0 .5px rgb(var(--ink-rgb) / .05);
+  --lift: drop-shadow(0 12px 32px rgb(var(--ink-rgb) / .09));
+  --ctl-shadow: 0 1px 2px rgb(var(--ink-rgb) / .08), 0 4px 14px rgb(var(--ink-rgb) / .06);
+  --rail-shadow: inset -1px 0 0 rgba(255, 255, 255, .7), 8px 0 32px rgb(var(--ink-rgb) / .06);
+  --scrim: rgba(14, 20, 28, .5);
+  --rim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop stop-color='white' stop-opacity='1'/%3E%3Cstop offset='1' stop-color='white' stop-opacity='0.4'/%3E%3C/linearGradient%3E%3Cpath d='M0 100L0.3 66.5L1.3 52.8L2.8 42.5L5.1 34.1L8 27.1L11.6 21L15.9 15.9L21 11.6L27.1 8L34.1 5.1L42.5 2.8L52.8 1.3L66.5 0.3L100 0L200 0L233.5 0.3L247.2 1.3L257.5 2.8L265.9 5.1L272.9 8L279 11.6L284.1 15.9L288.4 21L292 27.1L294.9 34.1L297.2 42.5L298.7 52.8L299.7 66.5L300 100L300 200L299.7 233.5L298.7 247.2L297.2 257.5L294.9 265.9L292 272.9L288.4 279L284.1 284.1L279 288.4L272.9 292L265.9 294.9L257.5 297.2L247.2 298.7L233.5 299.7L200 300L100 300L66.5 299.7L52.8 298.7L42.5 297.2L34.1 294.9L27.1 292L21 288.4L15.9 284.1L11.6 279L8 272.9L5.1 265.9L2.8 257.5L1.3 247.2L0.3 233.5L0 200Z' fill='none' stroke='url(%23g)' stroke-width='7.2'/%3E%3C/svg%3E");
+}
+html[data-mode="dark"] {
+  --canvas-a: #10151D; --canvas-b: #08090C;
+  --panel: rgba(12, 16, 22, .62); --paper: #181E27; --ctl: rgba(255, 255, 255, .10); --inset: rgba(255, 255, 255, .07); --inset-2: rgba(255, 255, 255, .13);
+  --ink-rgb: 240 244 250;
+  --ink: #F0F4FA; --ink-2: rgb(var(--ink-rgb) / .82); --ink-3: rgb(var(--ink-rgb) / .66); --ink-4: rgb(var(--ink-rgb) / .30);
+  --accent: #FF7A4A; --accent-text: #FFA07C; --on-accent: #1F0E06; --accent-soft: rgba(255, 122, 74, .17);
+  --rain: #7DB1FF; --sunny: #F6C453; --ok: #3DD68C; --ok-soft: rgba(61, 214, 140, .14);
+  --wx-sun: #F6C453; --wx-sun-fill: #F6C453; --wx-cloud: #8DB8F2; --wx-cloud-fill: #22344D;
+  --line: rgb(var(--ink-rgb) / .11);
+  --seg: rgb(var(--ink-rgb) / .08); --seg-on: rgb(var(--ink-rgb) / .18); --seg-shadow: none;
+  --lift: none;
+  --ctl-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08);
+  --rail-shadow: inset -1px 0 0 rgba(255, 255, 255, .08);
+  --scrim: rgba(8, 11, 16, .55);
+  --rim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop stop-color='white' stop-opacity='0.24'/%3E%3Cstop offset='1' stop-color='white' stop-opacity='0.06'/%3E%3C/linearGradient%3E%3Cpath d='M0 100L0.3 66.5L1.3 52.8L2.8 42.5L5.1 34.1L8 27.1L11.6 21L15.9 15.9L21 11.6L27.1 8L34.1 5.1L42.5 2.8L52.8 1.3L66.5 0.3L100 0L200 0L233.5 0.3L247.2 1.3L257.5 2.8L265.9 5.1L272.9 8L279 11.6L284.1 15.9L288.4 21L292 27.1L294.9 34.1L297.2 42.5L298.7 52.8L299.7 66.5L300 100L300 200L299.7 233.5L298.7 247.2L297.2 257.5L294.9 265.9L292 272.9L288.4 279L284.1 284.1L279 288.4L272.9 292L265.9 294.9L257.5 297.2L247.2 298.7L233.5 299.7L200 300L100 300L66.5 299.7L52.8 298.7L42.5 297.2L34.1 294.9L27.1 292L21 288.4L15.9 284.1L11.6 279L8 272.9L5.1 265.9L2.8 257.5L1.3 247.2L0.3 233.5L0 200Z' fill='none' stroke='url(%23g)' stroke-width='7.2'/%3E%3C/svg%3E");
+}
+.panel::after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: var(--c) solid transparent; border-image: var(--rim) 100 / var(--c); pointer-events: none; }
+
+/* ── 2. Base ─────────────────────────────────────────────────────────────── */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--canvas-b); }
+body {
+  width: 1920px; height: 1080px; overflow: hidden; position: relative;
+  background: linear-gradient(155deg, var(--canvas-a), var(--canvas-b));
+  color: var(--ink); font: 400 var(--fs-2)/var(--lh-2) var(--font-ui); letter-spacing: -.005em;
+  -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; user-select: none;
+}
+a { color: inherit; text-decoration: none; }
+button { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; text-align: left; }
+img { display: block; }
+.i { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.i.fill { fill: currentColor; }
+/* Sun glyphs in amber. Forecast icons are drawn in colour by wxIcon() in icons.js. */
+.i use[href="#i-sun"], .i use[href="#i-sunrise"], .i use[href="#i-sunset"] { color: var(--sunny); }
+
+/* ── 3. Type ─────────────────────────────────────────────────────────────── */
+.t1 { font-size: var(--fs-1); line-height: var(--lh-1); letter-spacing: 0; }
+.t2 { font-size: var(--fs-2); line-height: var(--lh-2); letter-spacing: -.005em; }
+.t3 { font-size: var(--fs-3); line-height: var(--lh-3); letter-spacing: -.012em; }
+.t4 { font-size: var(--fs-4); line-height: var(--lh-4); letter-spacing: -.017em; }
+.t5 { font-size: var(--fs-5); line-height: var(--lh-5); letter-spacing: -.022em; }
+.t6 { font-size: var(--fs-6); line-height: var(--lh-6); letter-spacing: -.026em; }
+.t7 { font-size: var(--fs-7); line-height: var(--lh-7); letter-spacing: -.03em; }
+.t8 { font-size: var(--fs-8); line-height: var(--lh-8); letter-spacing: -.04em; }
+.t9 { font-size: var(--fs-9); line-height: var(--lh-9); letter-spacing: -.04em; }
+.t10 { font-size: var(--fs-10); line-height: var(--lh-10); letter-spacing: -.05em; }
+.w4 { font-weight: 400; } .w5 { font-weight: 500; } .w6 { font-weight: 600; }
+.c2 { color: var(--ink-2); } .c3 { color: var(--ink-3); } .c4 { color: var(--ink-4); }
+.ca { color: var(--accent-text); } .cr { color: var(--rain); }
+.tn { font-variant-numeric: tabular-nums; }
+.eyebrow { font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.h3 { font-size: var(--fs-3); line-height: var(--head); font-weight: 600; letter-spacing: -.012em; }
+.verse { font-family: var(--font-verse); font-weight: 400; letter-spacing: -.008em; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.nowrap { white-space: nowrap; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Lockups. A .cap line is exactly as tall as its capitals, so its top edge is the cap line and its
+   bottom edge is the baseline. A .lock stacks such lines between the top and the baseline of the
+   large figure beside it. */
+.cap { line-height: var(--cap); white-space: nowrap; }
+.lock { display: flex; flex-direction: column; justify-content: space-between; flex: none; }
+/* A time column (tcol() in util.js): the time and a hidden "00:00" share one cell, so the box is as wide as the
+   longest time, starts where the column does, and holds the time against its right edge. Needs tabular figures. */
+.tcol { display: inline-grid; justify-items: end; font-variant-numeric: tabular-nums; }
+.tcol > * { grid-area: 1 / 1; }
+.tcol > :first-child { visibility: hidden; }
+/* "Now" in a time column: its w ends 1px closer to the edge than a 0, so it's pulled in to end with the times. */
+.tcol .now { margin-right: 1px; }
+
+/* ── 4. Squircle surfaces ────────────────────────────────────────────────── */
+/* Four corner tiles plus two bands that overlap them by 1px, so no seam can open at fractional scales. */
+.sq, .panel, .well, .tile {
+  -webkit-mask:
+    var(--sq-tl) 0 0 / var(--c) var(--c) no-repeat,
+    var(--sq-tr) 100% 0 / var(--c) var(--c) no-repeat,
+    var(--sq-br) 100% 100% / var(--c) var(--c) no-repeat,
+    var(--sq-bl) 0 100% / var(--c) var(--c) no-repeat,
+    linear-gradient(#000, #000) 50% 50% / calc(100% - 2 * var(--c) + 2px) 100% no-repeat,
+    linear-gradient(#000, #000) 50% 50% / 100% calc(100% - 2 * var(--c) + 2px) no-repeat;
+}
+.panel { --c: var(--sq-panel); background: var(--panel); padding: var(--pad); position: relative; min-width: 0; min-height: 0; }
+.well { --c: var(--sq-tile); background: var(--inset); position: relative; min-width: 0; }
+.tile { --c: var(--sq-tile); position: relative; overflow: hidden; }
+.sq { --c: var(--sq-tile); }
+.cover { width: 100%; height: 100%; object-fit: cover; }
+
+/* Every panel starts with one title row of the same height, so titles in neighbouring panels share a line. */
+.ph { height: var(--head); flex: none; display: flex; align-items: baseline; gap: var(--sp-3); margin-bottom: var(--sp-4); white-space: nowrap; }
+.ph > * { line-height: var(--head); }
+/* An invisible title-sized strut, so a row that holds only a caps label still sits on the title baseline. */
+.ph::before { content: '\200B'; font-size: var(--fs-3); line-height: var(--head); margin-right: calc(-1 * var(--sp-3)); }
+.ph-end { margin-left: auto; display: flex; align-items: baseline; gap: var(--sp-2); }
+.ph .tag, .ph .btn, .ph-c { align-self: center; }
+.ph--list { margin-bottom: var(--sp-2); }
+
+/* ── 5. Frame: rail, view, header ────────────────────────────────────────── */
+/* The backdrop: two small canvases stretched over the screen, one fading in over the other. */
+.backdrop { display: none; position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; }
+.backdrop.on { display: block; }
+.backdrop canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; will-change: opacity; }
+.backdrop canvas.wait { visibility: hidden; }
+
+.rail { position: absolute; left: 0; top: 0; bottom: 0; width: var(--rail); padding: var(--sp-3); background: var(--panel); box-shadow: var(--rail-shadow);
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); }
+.nav { width: 80px; height: 80px; border-radius: var(--r-ctl); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 500; letter-spacing: 0; color: var(--ink-3); }
+/* Rail buttons have accent icons; the current view's button is a solid fill in --accent-text, the deeper accent,
+   so the labels on it pass 4.5:1 whatever the accent. */
+.nav { color: var(--ink-2); }
+.nav .i { font-size: 28px; color: var(--accent-text); }
+.nav.on { background: var(--accent-text); color: var(--on-accent); font-weight: 600; }
+.nav.on .i { color: var(--on-accent); }
+.rail-fill { flex: 1; }
+
+.view { position: absolute; left: calc(var(--rail) + var(--edge)); top: var(--edge); right: var(--edge); bottom: var(--edge); display: flex; flex-direction: column; gap: var(--gap); }
+.hdr { height: var(--band); flex: none; display: flex; align-items: center; gap: var(--sp-4); white-space: nowrap; }
+/* Header text shares one baseline: the view title, its subtitle, the date, the clock and the temperature. */
+.hdr-t, .status { height: var(--band); display: flex; align-items: baseline; gap: var(--sp-4); }
+.hdr-t > *, .status > * { line-height: var(--band); }
+.hdr h1, .status .big { font-size: var(--fs-5); font-weight: 600; letter-spacing: -.022em; }
+.hdr-sub { font-size: var(--fs-2); color: var(--ink-3); }
+.hdr-end { margin-left: auto; display: flex; align-items: center; gap: var(--sp-4); }
+.status { gap: var(--sp-5); padding-left: var(--sp-2); }
+.status small { line-height: 1; font-size: var(--fs-1); font-weight: 600; letter-spacing: .02em; color: var(--ink-3); margin-left: 5px; }
+.status .wx .i { font-size: 32px; color: var(--ink-2); stroke-width: 1.6; vertical-align: -2px; margin-right: var(--sp-2); }
+.body { flex: 1; min-height: 0; display: grid; gap: var(--gap); filter: var(--lift); }
+.stack { display: flex; flex-direction: column; gap: var(--gap); min-height: 0; min-width: 0; }
+
+/* ── 6. Controls ─────────────────────────────────────────────────────────── */
+.btn { height: var(--tap-lg); padding: 0 var(--sp-6); border-radius: var(--r-ctl); display: inline-flex; align-items: center; justify-content: center; gap: 10px; flex: none; position: relative;
+  font-size: var(--fs-2); line-height: var(--lh-2); font-weight: 600; letter-spacing: -.005em; white-space: nowrap; background: var(--ctl); color: var(--ink); box-shadow: var(--ctl-shadow); }
+.btn .i { font-size: 24px; }
+.btn--ink { background: var(--ink); color: var(--paper); box-shadow: none; }
+.btn--accent { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.btn--soft { background: var(--inset); box-shadow: none; }
+.btn--sm { height: var(--tap); padding: 0 var(--sp-5); }
+.btn--icon { width: var(--tap-lg); padding: 0; }
+.btn--icon.btn--sm { width: var(--tap); }
+.btn--icon .i { font-size: 26px; }
+/* Small button for panel title rows: 32px to look at, 48px to touch. */
+.btn--xs { height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-chip); font-size: var(--fs-1); line-height: var(--lh-1); letter-spacing: 0; gap: 6px; }
+.btn--xs.btn--icon { width: 32px; padding: 0; }
+.btn--xs .i { font-size: 20px; stroke-width: 2.25; }
+.btn--xs::after { content: ''; position: absolute; left: -8px; right: -8px; top: -8px; bottom: -8px; }
+
+.seg { display: inline-flex; height: var(--tap-lg); padding: 4px; gap: 2px; border-radius: var(--r-ctl); background: var(--seg); flex: none; }
+.seg > * { height: 48px; padding: 0 var(--sp-5); border-radius: var(--r-inner); display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: var(--fs-2); line-height: var(--lh-2); font-weight: 500; letter-spacing: -.005em; color: var(--ink-2); white-space: nowrap; }
+.seg > .on { background: var(--seg-on); color: var(--ink); font-weight: 600; box-shadow: var(--seg-shadow); }
+.seg--fill { display: flex; }
+.seg--fill > * { flex: 1; padding: 0; }
+.seg .n { font-weight: 500; color: var(--ink-3); }
+
+.chip { height: 40px; padding: 0 14px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--inset);
+  font-size: var(--fs-2); line-height: var(--lh-2); font-weight: 500; letter-spacing: -.005em; white-space: nowrap; }
+.chip.on { background: var(--ink); color: var(--paper); font-weight: 600; }
+
+.tog { width: 56px; height: 32px; border-radius: 16px; background: var(--inset-2); position: relative; flex: none; }
+.tog::after { content: ''; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.tog.on { background: var(--ok); }
+.tog.on::after { left: 27px; }
+
+.field { height: var(--tap-lg); border-radius: var(--r-ctl); background: var(--inset); display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); min-width: 0; }
+.field .i { font-size: 22px; color: var(--ink-3); }
+
+.check { width: 24px; height: 24px; border-radius: var(--r-chip); box-shadow: inset 0 0 0 2px var(--ink-4); display: grid; place-items: center; flex: none; }
+.check .i { font-size: 16px; stroke-width: 3; color: var(--paper); opacity: 0; }
+.is-done .check { background: var(--ink-3); box-shadow: none; }
+.is-done .check .i { opacity: 1; }
+
+/* ── 7. Shared pieces ────────────────────────────────────────────────────── */
+/* Text links in a title row get a 56px touch area. */
+.ph .go { position: relative; }
+.ph .go::after { content: ''; position: absolute; left: -12px; right: -12px; top: -12px; bottom: -12px; }
+.go .i { font-size: .8em; color: var(--ink-4); stroke-width: 2.25; vertical-align: -.08em; margin-left: 2px; }
+.row { display: flex; align-items: center; gap: var(--sp-4); height: 64px; white-space: nowrap; }
+.row + .row { box-shadow: inset 0 1px 0 var(--line); }
+.row .end { margin-left: auto; display: flex; align-items: center; gap: var(--sp-2); color: var(--ink-2); }
+.row .end .i { font-size: 20px; color: var(--ink-4); stroke-width: 2.25; }
+.row .seg, .row .tog, .row .btn { margin-left: auto; }
+.sub { display: flex; flex-direction: column; min-width: 0; }
+.tag { height: 24px; padding: 0 var(--sp-2); border-radius: var(--r-chip); display: inline-flex; align-items: center; gap: 6px; background: var(--inset-2);
+  font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 600; letter-spacing: 0; color: var(--ink-2); white-space: nowrap; }
+.tag.ok { background: var(--ok-soft); color: var(--ok); }
+.tag.accent { background: var(--accent-soft); color: var(--accent-text); }
+.tag .i { font-size: 16px; stroke-width: 2.5; }
+.note { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); letter-spacing: 0; color: var(--ink-3); white-space: nowrap; }
+.note .i { font-size: 18px; }
+
+@supports not (-webkit-mask-image: none) {
+  .panel { border-radius: 16px; } .well, .tile, .sq { border-radius: 11px; }
+}

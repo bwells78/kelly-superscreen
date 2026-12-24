@@ -1,0 +1,68 @@
+.v-photos .body { grid-template-columns: 1256px 496px; }
+
+/* library: eight 134px thumbnails across with 8px between them; the year scrubber lines up with the first month title */
+.v-photos .lib { display: grid; grid-template-columns: 1128px 72px; column-gap: var(--sp-4); padding: 0 var(--sp-4) 0 var(--pad); overflow: hidden; }
+.v-photos .lib-scroll { padding-top: var(--pad); min-width: 0; height: 960px; overflow-y: auto; }
+.v-photos .grp { display: grid; grid-template-columns: repeat(8, 134px); gap: var(--sp-2); margin-bottom: var(--sp-8); }
+.v-photos .th { position: relative; height: 134px; border-radius: var(--r-thumb); overflow: hidden; background: var(--inset-2); }
+.v-photos .th img { width: 100%; height: 100%; object-fit: cover; }
+.v-photos .th-fav { position: absolute; right: var(--sp-2); bottom: var(--sp-2); width: 28px; height: 28px; border-radius: var(--r-chip); background: var(--scrim); color: #fff; display: grid; place-items: center; }
+.v-photos .th-fav .i { font-size: 16px; }
+.v-photos .years { padding-top: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-1); }
+.v-photos .years button { height: 48px; flex: none; border-radius: var(--r-ctl); display: grid; place-items: center; color: var(--ink-3); font-weight: 500; }
+.v-photos .years .on { background: var(--ink); color: var(--paper); font-weight: 600; }
+.v-photos .lib-empty { padding: var(--sp-8) 0; color: var(--ink-3); }
+
+/* on this day */
+.v-photos .mem { flex: 1; --c: var(--sq-panel); background: var(--inset-2); }
+.v-photos .mem::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10, 14, 20, 0) 38%, rgba(10, 14, 20, .74)); }
+.v-photos .mem-x { position: absolute; z-index: 1; left: var(--pad); right: var(--pad); bottom: var(--pad); display: flex; align-items: flex-end; color: #fff; }
+.v-photos .mem-x > div { display: flex; flex-direction: column; margin-right: auto; }
+.v-photos .mem-x .eyebrow { color: rgba(255, 255, 255, .78); margin-bottom: var(--sp-1); }
+.v-photos .mem-x .t2 { color: rgba(255, 255, 255, .82); }
+.v-photos .mem-x .btn { background: #fff; color: #1B2838; box-shadow: none; }
+
+.v-photos .list { flex: none; padding-bottom: var(--sp-2); }
+.v-photos .row .seg > * { padding: 0 var(--sp-4); }
+
+/* full-screen viewer: a stage of photos under the controls. A photo's blurred backdrop and its picture are each a
+   layer, drawn once, so a change of photo is two layers fading in over the last; the blur is never redone while
+   anything moves. A photo that is still loading is on the stage but not drawn, so it holds no layer memory yet.
+   While the viewer fades away it is still drawn but can't be touched. */
+.viewer { display: none; position: absolute; inset: 0; z-index: 15; background: #050608; color: #fff; overflow: hidden; }
+.viewer.on, .viewer.closing { display: block; }
+.viewer.closing { pointer-events: none; }
+.v-stage, .v-pic, .v-ui { position: absolute; inset: 0; }
+.v-pic, .v-pic > img { will-change: opacity; }
+.v-pic.wait { visibility: hidden; }
+.v-bg { position: absolute; inset: -80px; background: 50% 50% / cover; filter: blur(64px) brightness(.28); }
+.v-pic > img { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: contain; }
+/* The top of the picture is darkened behind the buttons and the caption. --from is where the photo's top edge is
+   (0 unless the photo is wider than the screen's shape), so the band is always on the photo, not on the margin. */
+.v-top { position: absolute; left: 0; right: 0; top: 0; height: calc(var(--from, 0px) + 168px); padding: var(--edge) var(--edge) 0; display: flex; align-items: flex-start; gap: var(--sp-3);
+  background: linear-gradient(180deg, rgba(5, 6, 8, 0) var(--from, 0px), rgba(5, 6, 8, .62) var(--from, 0px), rgba(5, 6, 8, 0)); }
+.v-btn { height: 56px; padding: 0 var(--sp-5); border-radius: var(--r-ctl); display: inline-flex; align-items: center; gap: 10px; background: rgba(20, 26, 34, .72); color: #fff; font-size: var(--fs-2); line-height: var(--lh-2); font-weight: 600; letter-spacing: -.005em; white-space: nowrap; }
+.v-btn .i { font-size: 24px; }
+.v-btn.sq1 { width: 56px; padding: 0; justify-content: center; }
+.v-btn.on { background: #fff; color: #1B2838; }
+/* The first button (Photos) keeps to the left and the rest to the right. */
+.v-top > :first-child { margin-right: auto; }
+/* The date and who added the photo, on the photo: placeCaption() in photos.js sets left and top from the photo's own
+   box (32px in from its left edge, 24px down from its top). It has to read over any picture, and during a slideshow
+   the darkened band is gone, so each letter carries a close dark edge and a wider soft shadow, and a soft pool of
+   shade lies behind the two lines. */
+.v-cap { position: absolute; left: 188px; top: var(--edge); z-index: 0; display: flex; flex-direction: column; white-space: nowrap; pointer-events: none;
+  text-shadow: 0 0 2px rgba(5, 6, 8, .7), 0 1px 3px rgba(5, 6, 8, .7), 0 2px 16px rgba(5, 6, 8, .6); }
+.v-cap::before { content: ''; position: absolute; z-index: -1; left: 0; right: 0; top: 4px; bottom: 4px; border-radius: 12px; background: rgba(5, 6, 8, .5); box-shadow: 0 0 36px 36px rgba(5, 6, 8, .5); }
+.v-cap .t2 { color: rgba(255, 255, 255, .88); }
+.v-nav { position: absolute; top: 50%; margin-top: -40px; width: 80px; height: 80px; border-radius: 14px; display: grid; place-items: center; background: rgba(20, 26, 34, .72); color: #fff; }
+.v-nav .i { font-size: 36px; }
+.v-strip { position: absolute; left: 50%; bottom: var(--edge); transform: translateX(-50%); padding: var(--sp-2); border-radius: 14px; background: rgba(20, 26, 34, .72); display: flex; gap: var(--sp-2); align-items: center; }
+.v-strip img { width: 72px; height: 72px; border-radius: 6px; object-fit: cover; opacity: .6; }
+.v-strip img.on { opacity: 1; box-shadow: 0 0 0 3px #fff; }
+.v-count { position: absolute; right: var(--edge); bottom: calc(var(--edge) + 28px); color: rgba(255, 255, 255, .7); }
+/* During a slideshow the controls step back until the screen is touched; the date stays if it's turned on. */
+.viewer.playing.calm .v-top > *, .viewer.playing.calm .v-nav, .viewer.playing.calm .v-strip, .viewer.playing.calm .v-count { opacity: 0; pointer-events: none; }
+.viewer.playing.calm .v-top { background: none; }
+.viewer.playing.calm.no-date .v-cap { opacity: 0; }
+.v-top > *, .v-nav, .v-strip, .v-count, .v-cap { transition: opacity .3s; }

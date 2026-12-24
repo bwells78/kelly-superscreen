@@ -1,0 +1,50 @@
+/* Verses. All three columns open with the same title row; rows in the middle column are 128px
+   and rows on the right 64px, both counted from the same line, so every second hairline on the right meets one in the middle. */
+.v-verses .body { grid-template-columns: 688px 576px 472px; }
+
+/* today's verse */
+.v-verses .hero { display: flex; flex-direction: column; }
+.v-verses .hero-mid { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; padding-bottom: var(--sp-4); }
+.v-verses .mark { font-family: var(--font-verse); font-size: var(--fs-10); line-height: 72px; height: 56px; flex: none; color: var(--accent); margin-left: -4px; font-weight: 500; letter-spacing: -.015em; white-space: nowrap; position: relative; top: 6px; }
+.v-verses .hero-mid p { font-size: var(--fs-6); line-height: var(--lh-6); letter-spacing: -.015em; }
+.v-verses .hero-mid.fit-1 p { font-size: var(--fs-5); line-height: var(--lh-5); letter-spacing: -.01em; }
+.v-verses .hero-mid.fit-2 p { font-size: var(--fs-4); line-height: var(--lh-4); letter-spacing: -.005em; }
+.v-verses .hero-ref { display: flex; align-items: center; gap: var(--sp-4); margin-top: var(--sp-8); white-space: nowrap; }
+.v-verses .hero-ref::before { content: ''; width: 32px; height: 2px; background: var(--accent); }
+.v-verses .hero-end { display: flex; align-items: center; gap: var(--sp-2); }
+.v-verses .hero-end .pair { margin-left: auto; display: flex; gap: var(--sp-2); }
+.v-verses .btn .i.fill { color: var(--accent); }
+.v-verses .btn[disabled] { color: var(--ink-4); }
+
+/* earlier days */
+.v-verses .past { padding-bottom: 0; display: flex; flex-direction: column; min-height: 0; }
+.v-verses .past-l { flex: 1; min-height: 0; }
+.v-verses .pv { height: 128px; flex: none; display: grid; grid-template-columns: 72px minmax(0, 1fr) 48px; column-gap: var(--sp-4); align-items: center; }
+.v-verses .pv + .pv { box-shadow: inset 0 1px 0 var(--line); }
+.v-verses .pv.on .pv-x > .t2 { color: var(--accent-text); }
+.v-verses .pv-d { display: flex; flex-direction: column; align-self: start; padding-top: 22px; white-space: nowrap; }
+.v-verses .pv-d .eyebrow { margin-top: 2px; }
+.v-verses .pv-x { display: flex; flex-direction: column; min-width: 0; align-self: start; padding-top: 22px; }
+.v-verses .pv-x .verse { font-size: var(--fs-2); line-height: var(--lh-2); color: var(--ink-2); }
+.v-verses .fav { width: 48px; height: 48px; margin-right: -12px; border-radius: var(--r-ctl); display: grid; place-items: center; color: var(--ink-4); justify-self: end; }
+.v-verses .fav .i { font-size: 24px; }
+.v-verses .fav.on { color: var(--accent); }
+.v-verses .fav.on .i { fill: currentColor; }
+.v-verses .past-empty { padding: var(--sp-6) 0; color: var(--ink-3); }
+
+/* the family's own */
+.v-verses .ours { flex: none; padding-bottom: var(--sp-2); }
+.v-verses .add { flex: 1; display: flex; flex-direction: column; }
+.v-verses .add-find { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.v-verses .add-find .field { flex: 1; font-weight: 500; }
+.v-verses .add-find .field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--ink); }
+.v-verses .add-find .field input::placeholder { color: var(--ink-3); font-weight: 400; }
+.v-verses .add-pv { padding: var(--sp-4) var(--sp-5); }
+.v-verses .add-ok { margin-top: var(--sp-2); display: flex; align-items: center; gap: 6px; color: var(--ok); }
+.v-verses .add-ok.bad { color: var(--accent-text); }
+.v-verses .add-ok .i { font-size: 18px; stroke-width: 2.5; }
+.v-verses .add-l { margin: var(--sp-5) 0 var(--sp-2); }
+.v-verses .add-who { display: flex; gap: var(--sp-2); }
+.v-verses .add-who .chip { height: 48px; padding: 0; flex: 1 1 auto; border-radius: var(--r-ctl); }
+.v-verses .add .btn--accent { margin-top: auto; width: 100%; }
+.v-verses .add .btn--accent[disabled] { opacity: .45; }

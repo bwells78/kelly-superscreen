@@ -1,0 +1,57 @@
+/* The household note: how it is set (on Home, in the editor, and on a phone), the editor's buttons, and the dialog
+   that grows out of Home's Notes panel (js/notepad.js). */
+
+/* ── the note's text ─────────────────────────────────────────────────────── */
+/* One line of the note is one line box of the body size, on Home and in the editor alike, so a line sits in the
+   same place in both. */
+.nt { font-size: var(--fs-2); line-height: var(--lh-2); letter-spacing: -.005em; font-weight: 400; color: var(--ink); white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; }
+.nt p, .nt li { min-height: var(--lh-2); }
+.nt b, .nt strong { font-weight: 700; }
+.nt ul { list-style: disc; padding-left: 26px; }
+.nt li::marker { color: var(--ink-3); }
+
+/* A panel's face: the title row, then the note. */
+.np-face { display: flex; flex-direction: column; }
+.nt-view { flex: 1; min-height: 0; overflow: hidden; }
+/* More note than fits: the last lines fade out. */
+.nt-view.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 64px), transparent); mask-image: linear-gradient(#000 calc(100% - 64px), transparent); }
+.nt-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-1); text-align: center; color: var(--ink-3); }
+.nt-none .i { font-size: 40px; color: var(--ink-4); margin-bottom: var(--sp-2); }
+
+/* ── the editor ──────────────────────────────────────────────────────────── */
+.nt-edit { position: relative; outline: 0; user-select: text; -webkit-user-select: text; cursor: text; caret-color: var(--accent-text); }
+.nt-edit.is-empty::before { content: attr(data-hint); position: absolute; color: var(--ink-3); pointer-events: none; }
+.nt-edit ::selection { background: var(--accent-soft); }
+/* Seven buttons in three groups. Each is 40px to look at and 48 by 56 to touch. */
+.nt-group { display: inline-flex; height: var(--tap); padding: 4px; gap: 2px; border-radius: var(--r-ctl); background: var(--seg); flex: none; }
+.nt-tool { position: relative; width: 46px; height: 40px; border-radius: var(--r-inner); display: grid; place-items: center; color: var(--ink-2); }
+.nt-tool::after { content: ''; position: absolute; left: -1px; right: -1px; top: -12px; bottom: -12px; }
+.nt-tool .i { font-size: 22px; stroke-width: 2; }
+.nt-tool[data-cmd="bold"] .i { stroke-width: 2.75; }
+.nt-tool[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+
+/* ── the dialog on the wall screen ───────────────────────────────────────── */
+/* While the dialog fades away it is still drawn but can't be touched. */
+.notepad { display: none; position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 20; }
+.notepad.on, .notepad.closing { display: block; }
+.notepad.closing { pointer-events: none; }
+.np-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: var(--scrim); will-change: opacity; }
+/* .np-move carries the dialog; the three .np-clip boxes inside it and the card inside those are all the dialog's
+   size and all round-cornered, and slide over one another to show as much of the card as is open. */
+.np-move { position: absolute; left: 520px; top: 120px; width: 880px; height: 720px; will-change: transform, opacity; }
+.np-clip, .np-card { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 16px; will-change: transform; }
+.np-clip { overflow: hidden; }
+.np-card { background: var(--panel); padding: var(--pad-top) var(--pad) var(--pad); display: flex; flex-direction: column; }
+/* The card's solid surface. Home's panel is glass, so the card is too for the moment it is the panel, and this
+   fades in over it. */
+.np-paper { position: absolute; left: 0; top: 0; right: 0; bottom: 0; border-radius: 16px; background: var(--paper); will-change: opacity; }
+.np-card > :not(.np-paper) { z-index: 1; }
+/* The panel's own face, for the moments the card is the panel's size. */
+.np-ghost { position: absolute; left: 0; top: 0; padding: var(--pad-top) var(--pad) var(--pad); opacity: 0; pointer-events: none; will-change: opacity; }
+.np-ghost .h3 { visibility: hidden; }
+.np-head { position: relative; height: var(--head); flex: none; display: flex; align-items: center; margin-bottom: var(--sp-4); white-space: nowrap; }
+.np-tools { margin-left: auto; display: flex; align-items: center; gap: var(--sp-3); will-change: opacity; }
+.np-tools .btn { margin-left: var(--sp-1); }
+.np-card .nt-edit { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 0 var(--pad) var(--pad); will-change: opacity; scrollbar-width: none; }
+.np-card .nt-edit::-webkit-scrollbar { display: none; }
+.np-card .nt-edit.is-empty::before { left: var(--pad); }

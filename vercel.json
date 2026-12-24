@@ -4,7 +4,9 @@
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api?path=:path*" },
     { "source": "/lists", "destination": "/lists.html" },
-    { "source": "/inbox", "destination": "/inbox.html" }
+    { "source": "/pair", "destination": "/pair.html" },
+    { "source": "/phone", "destination": "/phone.html" },
+    { "source": "/m", "destination": "/mobile.html" }
   ],
   "functions": { "api/index.js": { "maxDuration": 30 } },
   "headers": [

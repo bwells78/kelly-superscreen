@@ -1,25 +1,24 @@
 # Superscreen
 
-Turn a cheap digital photo frame (or any spare tablet or screen) into a family command center for the kitchen wall: everyone's calendar, shared shopping and to-do lists, the weather, a photo slideshow, a joke of the day, and a daily briefing written by your AI assistant.
+Turn a cheap digital photo frame (or any spare tablet or screen) into a family screen for the kitchen wall: the family calendar, a shared note, the weather, a photo slideshow from a shared album, and a verse of the day.
 
-![The Today screen, with a made-up family](docs/images/today.png)
+![Home, with sample data](docs/images/today.png)
 
-Made by Kevin Roose for his family's kitchen, and shared for listeners of [Machine Gods](https://machinegods.fm), where he talks about building it.
+Originally made by Kevin Roose for his family's kitchen and shared for listeners of [Machine Gods](https://machinegods.fm). This version is redesigned for one family calendar and one shared photo album, set up from the screen itself.
 
-It's a small web app with no build step: plain HTML, CSS and JavaScript on the front end, and a single serverless function on the back end. It runs free on [Vercel](https://vercel.com) with a free [Neon](https://neon.tech) Postgres database. It's built to be forked and changed. The best way to make it yours is to open it in an AI coding tool like [Claude Code](https://claude.com/claude-code) and describe what you want.
+It's a small web app with no build step: plain HTML, CSS and JavaScript on the front end, and a single serverless function on the back end. It runs free on [Vercel](https://vercel.com) with a free [Neon](https://neon.tech) Postgres database.
 
 ## What it does
 
-- **Today:** a big clock, the weather with a plain-English tip ("Rain around 3 PM. Bring a rain jacket."), what's next, and one column per person showing today's events. Events on two people's calendars go in a shared Family lane. Work meetings fold into a single 💼 row so they don't crowd out home life.
-- **Kid lane:** kids rarely have their own calendar, so events that mention school, swim lessons, playdates and so on move to the kid's column automatically. You set the words.
-- **Tap to fix:** tap any event to move it to someone else's column. The screen remembers.
-- **Week:** seven days at a glance, with the forecast.
-- **Lists:** shopping and to-do lists you can tap off on the wall, plus a phone page (`/lists`) for adding things from the store. You can use the built-in database or sync with [Todoist](https://todoist.com).
-- **Photos:** after three idle minutes, the screen becomes a slideshow from a shared Google Photos album. Portraits are paired side by side, and "on this day" photos come up more often.
-- **AI inbox:** your assistant (ChatGPT, Claude, a script, anything that can send a web request) can post a daily digest and reminders to the screen. See [docs/ai-inbox.md](docs/ai-inbox.md).
-- **Birthdays and countdowns:** "🎂 Grandpa in 3 days" and "✈️ Beach trip in 12 days" under the date, plus a reminder card on the day.
-- **Joke of the day:** a kid-friendly joke, with the punchline behind a tap. It comes from a built-in list of 100, or is freshly written by Claude if you add an Anthropic API key.
-- **Night mode:** from 9:30 PM to 6 AM, the screen dims to a clock and tomorrow's first event.
+- **Home:** the clock, today's weather and the next 12 hours, this week's events, the family's note, the verse of the day, a photo from the album (with arrows to step back and forward through it) and a few countdowns ("8 days: Mimi turns 70"). The whole screen takes its colours from that photo.
+- **Calendar:** month, week, day and agenda views of one family calendar, with Today, previous and next, and a jump to any month.
+- **Photos:** the shared album by day, month or year, favorites, "On this day", photos hidden from the frame, a full-screen viewer and a slideshow.
+- **Verses:** a verse for every day of the year in the King James Version (or the World English Bible or American Standard Version), favorites, and the family's own verses for birthdays and first days of school.
+- **Weather:** now, the next 24 hours with sunset and sunrise, sun and moon, wind, humidity, UV and rain, and ten days.
+- **Settings:** switch the calendar or album by scanning a code with a phone, light or dark (or automatic at sunset), place and units, Bible translation, birthdays and countdowns, quiet hours, and more.
+- **Notes:** a scratchpad on Home that anyone can type into: a shopping list, a reminder, a message for whoever gets home next. Tap Edit (or the note) and it opens out into an editor with bold, italic, underline, bullets and left, centre and right; Done puts it back. It's saved with the rest of the household's data.
+- **On a phone:** `https://your-project.vercel.app/m?k=YOUR_FRAME_TOKEN` is the same household on a phone: Home, Calendar, Photos, Verses, Weather, Notes and Settings, laid out for one hand. Open it once with the key (or paste the link into the page) and the phone remembers it. The note can be changed from there, and so can favourites and most settings.
+- **From a phone to the screen:** paste a calendar or album link, send a verse, or change settings, all by scanning a short-lived code on the screen, with no key needed. The shopping and to-do lists have their own phone page too (`/lists`), linked from the phone site.
 - **Updates itself:** when you deploy a change, the screen on the wall reloads within two minutes.
 
 ## Try it in 1 minute (no accounts needed)
@@ -30,85 +29,80 @@ You need [Node.js](https://nodejs.org) 20 or newer.
 git clone https://github.com/machinegods/superscreen.git
 cd superscreen
 npm install
-npm run demo
+npm run app
 ```
 
-Open <http://localhost:4180/?k=demo> in a browser. It shows a made-up family with sample data, and everything is tappable. Add `--digest` (`npm run demo -- --digest`) to see the AI briefing card, or `&at=08:30` on the URL to pretend it's another time of day.
+Open <http://localhost:4180/?k=app> in a browser. It shows a made-up family with sample data, everything is tappable, and nothing leaves your computer. Add `&at=08:30` to pretend it's another time of day, or `&mode=dark` to see dark mode.
 
 ## Set it up for real
 
 ### 1. Make it yours
 
-Edit [`lib/config.js`](lib/config.js): your household's name, time zone, location, the people and their colours, which calendars belong to whom, your kid's name and activities, and your usual groceries. It's the only file you should need to touch. Run `npm run demo` again to check your changes, and `npm test` to check the calendar rules.
+Edit [`lib/config.js`](lib/config.js): your household's name, time zone and location, the names that can be credited for a verse, and your usual groceries. These are only the defaults: almost everything can be changed later in Settings on the screen. Run `npm run app` to check your changes, and `npm test` to check the calendar and verse logic.
 
 ### 2. Deploy to Vercel with a Neon database
 
 1. Push your copy to GitHub, then [import it into Vercel](https://vercel.com/new). There's no build step, so leave the framework set to "Other".
 2. In the Vercel project, open **Storage → Create Database → Neon** (free plan). This sets `DATABASE_URL` for you. The tables create themselves on first use.
 3. Make up a long random access key (for example, run `openssl rand -hex 24`) and add it as the `FRAME_TOKEN` environment variable.
-4. Add the rest of the settings you want from [`.env.example`](.env.example). Calendar feeds go in the variables named in `lib/config.js`.
+4. Optionally add `CALENDAR_URL` and `ALBUM_URL` from [`.env.example`](.env.example) as starting links. You can also skip them and connect both from the screen.
 5. Redeploy, then open `https://your-project.vercel.app/?k=YOUR_FRAME_TOKEN`. The key is saved on that device, and the `?k=` part disappears from the address bar.
 
-The phone lists page is at `/lists?k=YOUR_FRAME_TOKEN`. Open it once on each phone and add it to the home screen.
+> **The access key protects your family's data.** Anyone with the full link (to the screen, to `/m` or to `/lists`) can see your calendar, photos, note and lists and change your settings, so share it only with your household. To revoke access, change `FRAME_TOKEN` and redeploy. The codes the screen shows for phones never contain the key: they work once, last 10 minutes, and only let a phone do that one thing.
 
-> **The access key protects your family's data.** Anyone with the full link can see your calendar and lists, so share it only with your household. To revoke access, change `FRAME_TOKEN` and redeploy.
+### 3. Connect the calendar and the album
 
-### 3. Connect your stuff
+On the screen, open **Settings**.
 
-| What | How |
-|---|---|
-| **Google Calendar** | Calendar settings → pick a calendar → **Integrate calendar** → copy the **Secret address in iCal format**. Paste it into the matching env var (e.g. `CAL_ALEX_PERSONAL`). Any iCal feed works (iCloud, Outlook, etc.). |
-| **Photos** | Make a shared album in Google Photos, create a link, and put it in `ALBUM_URL`. Add photos from anyone's phone. (This reads the public share page; it's unofficial and could break if Google changes things. The last good list is kept if it does.) |
-| **Todoist** (optional) | Set `TODOIST_TOKEN` (Settings → Integrations → Developer), plus `TODOIST_SHOPPING_PROJECT` and `TODOIST_TODO_PROJECT` (the project id is in the project's URL). Without these, the lists live in your database. |
-| **Fresh jokes** (optional) | `ANTHROPIC_API_KEY` from the [Claude Console](https://console.anthropic.com). Costs a fraction of a cent a day. |
-| **AI inbox** (optional) | `INBOX_TOKEN`: a second random key that can only post notes. See [docs/ai-inbox.md](docs/ai-inbox.md). |
-| **Birthdays** | Load them once with `curl` (below), or ask your AI assistant to do it. |
-
-Loading birthdays:
-
-```sh
-curl -X POST https://your-project.vercel.app/api/birthdays \
-  -H "Authorization: Bearer $FRAME_TOKEN" -H "Content-Type: application/json" \
-  -d '{"birthdays":[{"name":"Grandpa","month":7,"day":12,"year":1950},{"name":"Aunt Jo","month":2,"day":29}]}'
-```
-
-`GET` the same address to list them, or post `{"delete":"Aunt Jo"}` to remove one.
+- **Calendar:** on an iPhone, open the Calendar app, tap **Calendars**, then the ⓘ beside the family calendar. Turn on **Public Calendar**, tap **Share Link**, then **Copy**. Scan the code in Settings with the phone's camera, paste the link, and the screen shows the calendar it found and its next few events. Tap **Use this calendar**. The old one is kept for 7 days in case you want to switch back. Any public iCal (`webcal://`) link works.
+- **Photos:** in the Photos app, open a shared album, tap ⓘ, turn on **Public Website**, then **Share Link** and **Copy**. In Settings, tap **Switch album** and do the same. (This reads the album's public web page, which is unofficial and could change. The last good list is kept if it does.)
+- **Typing instead:** each step also has a **Type it here** box on the screen.
+- **Lists:** stored in your database, or set `TODOIST_TOKEN`, `TODOIST_SHOPPING_PROJECT` and `TODOIST_TODO_PROJECT` (the project id is in the project's URL) to sync with [Todoist](https://todoist.com).
 
 ### 4. Put it on the wall
 
 The layout is designed for a 1920×1080 landscape touchscreen and scales to fit anything. Options, from easiest to hardest:
 
 - **A spare tablet or old laptop** in a browser's kiosk or full-screen mode. Done.
-- **A hacked digital photo frame.** A $60–150 Frameo-style frame is the perfect size and price, but it takes some tinkering to replace its software. See [docs/hardware.md](docs/hardware.md).
+- **A hacked digital photo frame.** A Frameo-style frame is the right size and price, but it takes some tinkering to replace its software. See [docs/hardware.md](docs/hardware.md).
 
 ## How it's built
 
 ```
-api/index.js        the one serverless function: /api/state, lists, lanes, inbox, birthdays…
-lib/config.js       your household (edit this)
-lib/calendar.js     reads iCal feeds, sorts events into people's columns
-lib/weather.js      Open-Meteo forecast (free, no key) + the plain-English tip
-lib/lists.js        shopping/to-do, in Postgres or Todoist
-lib/photos.js       Google Photos shared album → image list
-lib/notes.js        AI inbox: digests and reminders
-lib/birthdays.js    birthdays → pills and reminder cards
-lib/joke.js         joke of the day (built-in list, or Claude)
-lib/db.js           Neon Postgres + a small cache table
-public/             the screen (index.html, frame.js, frame.css) and phone pages (lists, inbox)
-scripts/demo.mjs    the offline demo server
+api/index.js           the one serverless function: /api/state, lists, settings, pairing, verses, photos…
+lib/config.js          your household's defaults (edit this)
+lib/settings.js        settings saved from the screen, and the calendar and album links
+lib/calendar.js        reads the iCal feed (titles and times only)
+lib/photos.js          iCloud shared album → photo list
+lib/weather.js         Open-Meteo forecast (free, no key)
+lib/verses.js          the verse of the day (verses-data.js holds 366 verses in KJV, WEB and ASV)
+lib/pairing.js         short-lived codes for sending things from a phone
+lib/countdowns.js      holidays, birthdays and countdowns for Home
+lib/note.js            the note on Home (one row in Postgres)
+lib/lists.js           the shopping and to-do lists for the phone page, in Postgres or Todoist
+lib/db.js              Neon Postgres, the table definitions and a small cache
+public/index.html      the screen; public/js/views/ has one file per view, public/css/ the design system and view styles
+public/mobile.html     the phone site (/m); public/js/mobile/ has one file per view, public/css/mobile.css its styles
+public/pair.html       the phone page for sending a link or a verse (from a code on the screen)
+public/phone.html      the phone page for changing settings (from a code on the screen)
+public/lists.html      the phone page for the shopping and to-do lists
+public/favicon.ico     the site's icon (a K on a steel tile), with icon-192.png and apple-touch-icon.png for phones
+scripts/app.mjs        runs the screen locally, offline, with sample data
 ```
 
-The screen asks the server for everything in one call (`/api/state`) every 15 minutes by day and hourly at night, and catches up whenever someone touches it. With Todoist, lists are also checked every 30 seconds (that doesn't touch the database). This keeps Neon's free database asleep most of the time. Calendars are cached for 10 minutes and weather for 15.
+The screen asks the server for everything in one call (`/api/state`) every 15 minutes by day and hourly during quiet hours, and saves changes as they're made. The phone site does the same: one call when it opens, every 15 minutes while it's showing, and when someone comes back to it after 5 minutes or more. That keeps Neon's free database asleep most of the time. Calendars are cached for 10 minutes, the album for 40 and the weather for 15.
 
 ## Make it your own
 
-The fun part is changing it. Some ideas people have built on top of setups like this: a chore chart with allowance, a "who's picking up?" toggle, bus or train times, a countdown to the weekend, sports scores, a meal plan. Open the folder in Claude Code (or your AI coding tool of choice) and ask. [`CLAUDE.md`](CLAUDE.md) gives the assistant a head start on how the project fits together.
+Open the folder in Claude Code (or your AI coding tool of choice) and describe what you want. [`CLAUDE.md`](CLAUDE.md) gives the assistant a head start on how the project fits together.
 
 ## Credits
 
-- Built by Kevin Roose (with a lot of help from Claude Code). Hear the story on [Machine Gods](https://machinegods.fm).
-- The look (paper and ink, the Archivo and Instrument Serif type, one colour per person) and the kiosk app approach come from Wes Bos's [photo-frame-dashboard](https://github.com/wesbos/photo-frame-dashboard) (MIT), which is also the place to start for hacking a frame.
-- Weather from [Open-Meteo](https://open-meteo.com). Calendar parsing by [ical-expander](https://github.com/mifi/ical-expander).
+- Originally built by Kevin Roose (with a lot of help from Claude Code). Hear the story on [Machine Gods](https://machinegods.fm).
+- The kiosk approach comes from Wes Bos's [photo-frame-dashboard](https://github.com/wesbos/photo-frame-dashboard) (MIT), which is also the place to start for hacking a frame.
+- Type: [Inter](https://rsms.me/inter/) and [Newsreader](https://github.com/productiontype/Newsreader) (both SIL Open Font License). Icons: [Lucide](https://lucide.dev) (ISC).
+- Transitions by [Motion](https://motion.dev) (MIT): its 13 KB "mini" build, version 15.0.3, is kept in [`public/vendor/`](public/vendor) so the screen never loads code from anywhere else.
+- Weather from [Open-Meteo](https://open-meteo.com), verse lookups from [bible-api.com](https://bible-api.com). Calendar parsing by [ical-expander](https://github.com/mifi/ical-expander).
 
 ## License
 
