@@ -123,8 +123,7 @@ async function checkPairing(row, settings) {
       await cacheSet(calKey(row.value), cal);
       preview = { ok: true, ...previewCalendar(cal) };
     } else if (row.kind === 'photos') {
-      const album = await loadAlbum(row.value);
-      await cacheSet(albumKey(row.value), album);
+      const album = await loadAlbum(row.value, { preview: true });
       preview = { ok: true, ...previewAlbum(album) };
     } else {
       preview = { ok: true, ...(await lookupVerse(row.value, settings.general.translation)), translation: TRANSLATIONS[settings.general.translation].abbr };

@@ -6,7 +6,7 @@ import { verseFor, builtInText, normalizeRef, TRANSLATIONS, DEFAULT_TRANSLATION 
 import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdowns.js';
 import { holidayOn, upcomingHolidays } from '../public/js/holidays.js';
 import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
-import { albumToken, isCloudKitAlbumToken } from '../lib/photos.js';
+import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams } from '../lib/photos.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
 import { keyFrom } from '../public/shared.js';
@@ -68,6 +68,13 @@ test('shared album links parse legacy and CloudKit forms', () => {
   assert.ok(isCloudKitAlbumToken('08cAbCdEfGhIjKlMnOp-QrS_t'));
   assert.ok(!isCloudKitAlbumToken('B0aGWZuqDGmHnU'));
   assert.ok(!isCloudKitAlbumToken('08cAbCdEfGhIjKlMnOp-QrS_txxx'));
+  assert.ok(isLegacyAlbumToken('B0aGWZuqDGmHnU'));
+  assert.ok(!isLegacyAlbumToken('08cAbCdEfGhIjKlMnOp-QrS_t'));
+  assert.ok(!isLegacyAlbumToken('Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2Mm3Nn4Oo5Pp6Qq7Rr8Ss9Tt0Uu1Vv2Ww3'));
+  assert.equal(albumToken('https://share.icloud.com/photos/08cAbCdEfGhIjKlMnOp-QrS_t'), '08cAbCdEfGhIjKlMnOp-QrS_t');
+  const longTok = 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2Mm3Nn4Oo5Pp6Qq7Rr8Ss9Tt0Uu1Vv2Ww3';
+  assert.ok(usesLegacySharedStreams(`https://www.icloud.com/sharedalbum/#${longTok}`, longTok));
+  assert.ok(!usesLegacySharedStreams('https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t', '08cAbCdEfGhIjKlMnOp-QrS_t'));
 });
 
 test('pairing only accepts the right kind of link', () => {
