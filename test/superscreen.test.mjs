@@ -6,7 +6,7 @@ import { verseFor, builtInText, normalizeRef, TRANSLATIONS, DEFAULT_TRANSLATION 
 import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdowns.js';
 import { holidayOn, upcomingHolidays } from '../public/js/holidays.js';
 import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
-import { albumToken } from '../lib/photos.js';
+import { albumToken, isCloudKitAlbumToken } from '../lib/photos.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
 import { keyFrom } from '../public/shared.js';
@@ -58,11 +58,24 @@ test('the calendar preview shows the name, a count and the next three timed even
   assert.ok(pv.count >= 4);
 });
 
+test('shared album links parse legacy and CloudKit forms', () => {
+  assert.equal(albumToken('https://www.icloud.com/sharedalbum/#B0aGWZuqDGmHnU'), 'B0aGWZuqDGmHnU');
+  assert.equal(albumToken('https://www.icloud.com/sharedalbum/de-de/#B0aGWZuqDGmHnU'), 'B0aGWZuqDGmHnU');
+  assert.equal(albumToken('https://www.icloud.com/sharedalbum/#08cAbCdEfGhIjKlMnOp-QrS_t'), '08cAbCdEfGhIjKlMnOp-QrS_t');
+  assert.equal(albumToken('https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t'), '08cAbCdEfGhIjKlMnOp-QrS_t');
+  assert.equal(albumToken('https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t/'), '08cAbCdEfGhIjKlMnOp-QrS_t');
+  assert.equal(albumToken('https://example.com/album'), null);
+  assert.ok(isCloudKitAlbumToken('08cAbCdEfGhIjKlMnOp-QrS_t'));
+  assert.ok(!isCloudKitAlbumToken('B0aGWZuqDGmHnU'));
+  assert.ok(!isCloudKitAlbumToken('08cAbCdEfGhIjKlMnOp-QrS_txxx'));
+});
+
 test('pairing only accepts the right kind of link', () => {
   assert.ok(KINDS.includes('settings'));
   assert.throws(() => checkValue('calendar', 'hello'), /webcal/);
   assert.equal(checkValue('calendar', 'webcal://p55-caldav.icloud.com/published/2/x'), 'webcal://p55-caldav.icloud.com/published/2/x');
   assert.throws(() => checkValue('photos', 'https://example.com/album'), /shared album/);
+  assert.equal(checkValue('photos', 'https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t'), 'https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t');
   assert.equal(albumToken('https://www.icloud.com/sharedalbum/#B0aGWZuqDGmHnU'), 'B0aGWZuqDGmHnU');
   assert.throws(() => checkValue('verse', ''), /reference/);
   assert.equal(cleanCode('4f7k 2q'), '4F7K2Q');
