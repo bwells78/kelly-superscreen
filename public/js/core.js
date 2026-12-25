@@ -5,6 +5,7 @@ import { icon, wxIcon } from './icons.js';
 import { sunTimes } from './astro.js';
 import { play, halt, playing, motionLevel, EASE } from './motion.js';
 import { paintBackdrop } from './backdrop.js';
+import { photoList } from './photo-list.js';
 
 export const S = { state: null, view: 'home', arg: null, lastTouch: Date.now(), woke: 0 };
 const views = {};
@@ -114,41 +115,106 @@ export function redraw() {
 
 // Called when new state arrives. Doesn't redraw under someone typing.
 export function setState(st) {
+  // The album's photos don't come with the state (see photo-list.js): the list in hand is carried over, and fetched
+  // again when the state names a set of photos we don't have.
+  const fetched = album.sync(st.sources?.photos);
+  st.photos = album.photos();
   S.state = st;
   setLocale({ tz: st.settings.general.place.tz || st.tz, clock: st.settings.general.clock });
   applyLook();
-  const typing = document.activeElement && root?.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
-  if (!typing) render();
+  freshen();
+  fetched.then(photosFetched);
   albumPhotos(st.sources?.photos);
 }
+function freshen() {
+  const typing = document.activeElement && root?.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if (!typing) render();
+}
 
-// The shared album's photos come from a call of their own (album/load), never with the state: iCloud can take most
-// of a minute over a big album. Whenever a state says they're due, this asks in the background (at most every
-// 5 minutes for the same album, at once for a newly linked one), then fetches the state again if they changed.
-// Each call does one slow thing, so a big album that needs listing again takes two.
+// ── the shared album's photos ───────────────────────────────────────────────
+const MIN = 60000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const album = photoList((path) => api(path, { timeout: 30000 }));
+let photosChanged = null;
+// app.js points the backdrop at Home's photo when the photos change.
+export const onPhotos = (fn) => { photosChanged = fn; };
+// Before the first view is drawn: wait (a few seconds at most) for the photos, so Home opens with its picture.
+export const preloadPhotos = (src) => Promise.race([album.sync(src), sleep(8000)]);
+
+function photosFetched(what) {
+  if (!S.state) return;
+  if (what === 'moved') return api('state', { timeout: 30000 }).then(setState, () => {});
+  if (what !== 'new' || S.state.photos === album.photos()) return;
+  S.state.photos = album.photos();
+  freshen();
+  photosChanged?.();
+}
+
+// iCloud can take minutes over a big album, so its photos are loaded by calls of their own (album/load), never with
+// the state. Whenever a state says they're due, this asks in the background (at most every 5 minutes for the same
+// album, at once for a newly linked one) and keeps asking for as long as the answer says there is more: each call
+// does one step and keeps what it got. It then fetches the state again if the photos changed or the server gave up.
+// Nothing here runs on a timer: it starts from a state, or from Try again in Settings.
 let albumBusy = false;
 let albumAsked = { at: 0, src: '' };
-async function albumPhotos(src) {
-  if (!src?.set || !src.due || albumBusy) return;
+let albumOffline = 0;
+let albumSince = 0;
+// For Settings: whether a load is running and since when, and when album/load itself last couldn't be reached
+// (the server keeps every other failure, and the state carries it).
+export const albumStatus = () => ({ busy: albumBusy, since: albumSince, offline: albumOffline });
+export const retryAlbum = () => albumPhotos(S.state?.sources?.photos, { retry: true });
+
+async function albumPhotos(src, { retry = false } = {}) {
+  if (!src?.set || (!src.due && !retry) || albumBusy) return;
   const which = `${src.masked}|${src.code}`;
-  if (which === albumAsked.src && Date.now() - albumAsked.at < 5 * 60000) return;
+  if (!retry && which === albumAsked.src && Date.now() - albumAsked.at < 5 * MIN) return;
   albumBusy = true;
+  albumSince = Date.now();
   albumAsked = { at: Date.now(), src: which };
-  let changed = false;
+  const first = !src.gen;
+  const same = () => { const now = S.state?.sources?.photos; return now && `${now.masked}|${now.code}` === which ? now : null; };
+  const show = () => { if (S.view === 'settings') freshen(); };
+  let news = false;
+  let done = null;
+  let dropped = 0;
+  let waits = 0;
+  // Try again: say it is loading at once; whatever happens, the state that follows says how it went.
+  if (retry) Object.assign(src, { error: '', loading: !src.gen, ok: !!src.gen });
+  if (albumOffline || retry) { albumOffline = 0; show(); }
   try {
-    for (let i = 0; i < 3; i++) {
-      const r = await api('album/load', { method: 'POST' });
-      changed = !!r.changed;
+    for (const until = Date.now() + 12 * MIN; Date.now() < until && same();) {
+      let r;
+      try {
+        r = await api('album/load', { body: { retry: retry && !dropped && !waits && !done }, timeout: 65000 });
+      } catch {
+        // The call itself failed (no connection, or the function ran out of time): ask again, twice at most.
+        if (++dropped > 2) { albumOffline = Date.now(); break; }
+        await sleep(10000);
+        continue;
+      }
+      dropped = 0;
+      // Another screen is loading the same album: wait for it rather than doing the work twice.
+      if (r.busy && ++waits > 12) break;
+      if (r.busy) await sleep(8000);
+      if (r.changed || r.failed) news = true;
+      if (r.changed) done = r;
+      const now = same();
+      if (now && first && r.total) {
+        now.progress = { done: r.done || 0, total: r.total };
+        show();
+      }
       if (!r.more) break;
     }
-    if (changed) {
-      albumBusy = false;
-      return setState(await api('state'));
-    }
-  } catch {
-    // The next state tries again.
   } finally {
     albumBusy = false;
+  }
+  if (!same()) return;
+  if (!news) return show();
+  try {
+    setState(await api('state', { timeout: 30000 }));
+    if (first && done?.count) toast(`${S.state.sources.photos.name || 'The album'}: ${done.count.toLocaleString('en-US')} ${done.count === 1 ? 'photo is' : 'photos are'} ready`);
+  } catch {
+    show();
   }
 }
 

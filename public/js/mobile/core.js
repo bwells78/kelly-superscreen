@@ -8,6 +8,7 @@ import { token, keyFrom } from '/shared.js';
 import { icon } from '../icons.js';
 import { api, esc, setLocale, todayYmd } from '../util.js';
 import { look, toast, closeSheet } from '../phone-ui.js';
+import { photoList } from '../photo-list.js';
 
 const MIN = 60000;
 const FRESH = 5 * MIN; // nothing is fetched again by itself within this long
@@ -68,13 +69,26 @@ function route() {
 }
 
 // ── the household's data ────────────────────────────────────────────────────
+// The album's photos don't come with the state (see photo-list.js): the list in hand is carried over, and fetched
+// again, once, when the state names a set of photos this phone doesn't have.
+const album = photoList((path) => call(path));
 export function setState(st) {
+  const fetched = album.sync(st.sources?.photos);
+  st.photos = album.photos();
   M.state = st;
   M.loaded = Date.now();
   setLocale({ tz: st.settings.general.place.tz || st.tz, clock: st.settings.general.clock });
   document.title = st.settings.general.name;
   for (const v of Object.values(views)) v.fresh?.();
   if (!views[M.view].busy?.()) draw();
+  fetched.then((what) => {
+    if (M.stopped || !M.state) return;
+    if (what === 'moved') return load();
+    if (what !== 'new' || M.state.photos === album.photos()) return;
+    M.state.photos = album.photos();
+    for (const v of Object.values(views)) v.fresh?.();
+    if (!views[M.view].busy?.()) draw();
+  });
 }
 
 // Without the household's key (or with one that no longer works) there is nothing to show. The key usually arrives

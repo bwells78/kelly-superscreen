@@ -6,7 +6,8 @@ import { verseFor, builtInText, normalizeRef, TRANSLATIONS, DEFAULT_TRANSLATION 
 import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdowns.js';
 import { holidayOn, upcomingHolidays } from '../public/js/holidays.js';
 import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
-import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams, loadAlbum, legacyList, legacyPhotos, relistAlbum, sameList, isLegacyAlbum, ICLOUD_BUDGET } from '../lib/photos.js';
+import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams, loadAlbum, legacyList, legacyPhotos, relistAlbum, sameList, isLegacyAlbum, ICLOUD_BUDGET, URL_BATCH } from '../lib/photos.js';
+import { albumStep, albumInfo, albumPage, albumRefresh, albumKey, listKey, PART, PAGE, MAX_FAILS } from '../lib/album.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
 import { keyFrom } from '../public/shared.js';
@@ -87,19 +88,23 @@ function fakeStream(n, { name = 'Big album' } = {}) {
   photos.push({ photoGuid: 'vid', mediaAssetType: 'video', derivatives: { 1: { checksum: 'v', width: '640', height: '360' } } });
   return { streamName: name, streamCtag: 'c1', photos };
 }
-function fakeICloud({ photos = 1200, hang = false } = {}) {
+// hang: true (every call), or 'webstream' or 'webasseturls' (only those) never answers. refuse(req) can answer a
+// request for image addresses with an HTTP status instead.
+function fakeICloud({ photos = 1200, hang = false, refuse = null } = {}) {
   const calls = [];
   const fetch = async (url, { body, signal }) => {
     const path = url.split('/').pop();
     const req = JSON.parse(body);
     calls.push({ path, req });
-    if (hang) {
+    if (hang === true || hang === path) {
       // AbortSignal.timeout doesn't keep Node running by itself; a request in flight would.
       const alive = setTimeout(() => {}, 60000);
       return new Promise((_, reject) => signal.addEventListener('abort', () => { clearTimeout(alive); reject(signal.reason); }));
     }
     const reply = (data) => new Response(JSON.stringify(data), { status: 200 });
     if (path === 'webstream') return reply(fakeStream(photos));
+    const status = refuse?.(req);
+    if (status) return new Response('{}', { status });
     const items = {};
     for (const g of req.photoGuids) {
       const i = g.slice(1);
@@ -127,11 +132,11 @@ test('a big legacy album: the check keeps its list, so using it only asks for im
   assert.equal(kept.length, 1);
   assert.equal(kept[0].items.length, 1200, 'videos are left out');
 
-  // "Use this album" right after: no second webstream, and the addresses come in a few big batches.
+  // With the list kept, nothing lists the album a second time: only image addresses are asked for, in small requests.
   const use = fakeICloud({ photos: 1200 });
   const album = await withFetch(use, () => loadAlbum(FAKE_ALBUM, { list: kept[0], onList: () => assert.fail('list unchanged') }));
-  assert.deepEqual(use.calls.map((c) => c.path), ['webasseturls', 'webasseturls', 'webasseturls']);
-  assert.ok(use.calls.every((c) => c.req.photoGuids.length <= 500));
+  assert.equal(use.calls.length, 1200 / URL_BATCH);
+  assert.ok(use.calls.every((c) => c.path === 'webasseturls' && c.req.photoGuids.length <= URL_BATCH));
   assert.equal(album.photos.length, 1200);
   assert.equal(album.name, 'Big album');
   assert.deepEqual(Object.keys(album.photos[0]).sort(), ['by', 'd', 'h', 'id', 't', 'u', 'w']);
@@ -171,6 +176,187 @@ test('checking an album gives up before the function’s time limit, with an err
   assert.ok(ICLOUD_BUDGET < 60000);
   const photos = legacyPhotos(legacyList(fakeStream(2), 'h').items, {}).photos;
   assert.equal(photos.length, 0, 'a photo without an address is left out');
+});
+
+// frame_cache in memory, as lib/album.js uses it.
+function memoryStore() {
+  const rows = new Map();
+  const copy = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
+  return {
+    rows,
+    head: async (key) => { const v = copy(rows.get(key)); if (v) delete v.photos; return v; },
+    get: async (key) => copy(rows.get(key)),
+    many: async (keys) => keys.filter((k) => rows.has(k)).map((key) => ({ key, data: copy(rows.get(key)) })),
+    set: async (key, data) => { rows.set(key, copy(data)); },
+    drop: async (prefix, keep) => { for (const k of [...rows.keys()]) if (k.startsWith(prefix) && !k.startsWith(keep)) rows.delete(k); },
+  };
+}
+// Calls album/load the way the screen does: again and again while the answer says there's more.
+// ago: how long before each call its request started (to stand at the edge of a time limit).
+async function loadUntilDone(url, store, icloud, { limit = 40, ago = 0, retry = false } = {}) {
+  const answers = [];
+  for (let i = 0; i < limit; i++) {
+    const r = await withFetch(icloud, () => albumStep(url, store, { started: Date.now() - ago, retry }));
+    answers.push(r);
+    if (!r.more) break;
+  }
+  return answers;
+}
+async function allPhotos(url, store, gen) {
+  const out = [];
+  for (let from = 0; from != null;) {
+    const page = await albumPage(url, store, gen, from);
+    assert.ok(!page.stale);
+    out.push(...page.photos);
+    from = page.next;
+  }
+  return out;
+}
+
+test('a 3,736-photo album loads in steps that each keep what they got, and the state never carries its photos', async () => {
+  const N = 3736;
+  const store = memoryStore();
+  const icloud = fakeICloud({ photos: N });
+  // Linked before lists were kept: the first step lists the album, the next ones fetch addresses.
+  assert.deepEqual(albumInfo(await store.head(albumKey(FAKE_ALBUM)), true), { name: '', gen: '', count: 0, updated: null, ok: false, loading: true, error: '', progress: null, due: true });
+  const first = await withFetch(icloud, () => albumStep(FAKE_ALBUM, store));
+  assert.deepEqual(first, { more: true, done: 0, total: N });
+  assert.equal((await store.get(listKey(FAKE_ALBUM))).items.length, N);
+
+  const answers = await loadUntilDone(FAKE_ALBUM, store, icloud);
+  assert.deepEqual(answers.pop(), { changed: true, count: N });
+  assert.equal(icloud.calls.filter((c) => c.path === 'webstream').length, 1, 'listed once');
+  const asked = icloud.calls.filter((c) => c.path === 'webasseturls');
+  assert.ok(asked.every((c) => c.req.photoGuids.length <= URL_BATCH), 'small requests');
+  assert.equal(asked.reduce((n, c) => n + c.req.photoGuids.length, 0), N, 'every photo asked for exactly once');
+
+  const info = albumInfo(await store.head(albumKey(FAKE_ALBUM)), true);
+  assert.deepEqual([info.ok, info.loading, info.count, info.due, info.error, info.progress], [true, false, N, false, '', null]);
+  assert.ok(JSON.stringify(info).length < 400, 'what the state carries about the album is small');
+
+  // The screen fetches the photos a few parts at a time; no answer is anywhere near 4.5 MB.
+  const page = await albumPage(FAKE_ALBUM, store, info.gen, 0);
+  assert.equal(page.photos.length, PART * PAGE);
+  assert.equal(page.next, PAGE);
+  const photos = await allPhotos(FAKE_ALBUM, store, info.gen);
+  assert.equal(photos.length, N);
+  assert.equal(new Set(photos.map((p) => p.id)).size, N);
+  assert.equal(photos[0].id, `g${N - 1}`, 'newest first');
+  assert.equal(photos[N - 1].u, 'https://cvws.icloud-content.com/f0.jpg');
+  assert.deepEqual(await albumPage(FAKE_ALBUM, store, 'older', 0), { stale: true, gen: info.gen });
+
+  // Nothing is due, so another call asks iCloud for nothing.
+  const before = icloud.calls.length;
+  assert.deepEqual(await withFetch(icloud, () => albumStep(FAKE_ALBUM, store)), { changed: false });
+  assert.equal(icloud.calls.length, before);
+});
+
+test('a step that runs out of time keeps its progress, and the next one carries on from there', async () => {
+  const N = 2300;
+  const store = memoryStore();
+  await store.set(listKey(FAKE_ALBUM), legacyList(fakeStream(N), 'p99-sharedstreams.icloud.com'));
+  const icloud = fakeICloud({ photos: N });
+  // A request that started 12 s ago is past the first load's soft limit (11 s): it still does one part.
+  const one = await withFetch(icloud, () => albumStep(FAKE_ALBUM, store, { started: Date.now() - 12000 }));
+  assert.deepEqual(one, { more: true, done: PART, total: N });
+  const mid = albumInfo(await store.head(albumKey(FAKE_ALBUM)), true);
+  assert.deepEqual([mid.loading, mid.ok, mid.count, mid.gen], [true, false, 0, '']);
+  assert.deepEqual(mid.progress, { done: PART, total: N });
+  const two = await withFetch(icloud, () => albumStep(FAKE_ALBUM, store, { started: Date.now() - 12000 }));
+  assert.deepEqual(two, { more: true, done: 2 * PART, total: N });
+  const rest = await loadUntilDone(FAKE_ALBUM, store, icloud);
+  assert.deepEqual(rest.pop(), { changed: true, count: N });
+  assert.equal(icloud.calls.filter((c) => c.path === 'webstream').length, 0, 'the list the check kept is used');
+  assert.equal(icloud.calls.reduce((n, c) => n + c.req.photoGuids.length, 0), N, 'no part is asked for twice');
+});
+
+test('an album that can’t load says so instead of loading for ever, and picks up again when iCloud answers', async () => {
+  const N = 700;
+  const store = memoryStore();
+  await store.set(listKey(FAKE_ALBUM), legacyList(fakeStream(N), 'p99-sharedstreams.icloud.com'));
+  // iCloud never answers. Each step gives up inside its time and asks for smaller requests next time.
+  const down = fakeICloud({ hang: true });
+  const started = Date.now();
+  const tries = await loadUntilDone(FAKE_ALBUM, store, down, { ago: 44500 });
+  assert.ok(Date.now() - started < 8000, 'no step waits past the hard limit');
+  assert.equal(tries.length, MAX_FAILS);
+  assert.deepEqual(tries.map((t) => t.more), [true, true, false]);
+  assert.equal(tries[2].failed, true);
+  const sizes = down.calls.map((c) => c.req.photoGuids.length);
+  assert.ok(sizes[sizes.length - 1] < sizes[0], 'later tries ask for fewer photos at a time');
+  const info = albumInfo(await store.head(albumKey(FAKE_ALBUM)), true);
+  assert.deepEqual([info.loading, info.ok, info.due], [false, false, true]);
+  assert.match(info.error, /iCloud took too long/);
+
+  // The screen tries again later (or someone taps Try again): iCloud answers, and the error goes.
+  const up = fakeICloud({ photos: N });
+  const again = await loadUntilDone(FAKE_ALBUM, store, up, { retry: true });
+  assert.deepEqual(again.pop(), { changed: true, count: N });
+  const ok = albumInfo(await store.head(albumKey(FAKE_ALBUM)), true);
+  assert.deepEqual([ok.ok, ok.error, ok.count], [true, '', N]);
+
+  // An album that was made private: a real error is shown at once, not after three tries.
+  const gone = memoryStore();
+  await gone.set(listKey(FAKE_ALBUM), legacyList(fakeStream(5), 'p99-sharedstreams.icloud.com'));
+  const priv = await loadUntilDone(FAKE_ALBUM, gone, fakeICloud({ refuse: () => 404 }));
+  assert.equal(priv.length, 1);
+  assert.equal(priv[0].failed, true);
+  assert.match(albumInfo(await gone.head(albumKey(FAKE_ALBUM)), true).error, /isn’t shared publicly/);
+
+  // iCloud refusing big requests: the same part is asked for again in smaller ones, and the album loads.
+  const picky = memoryStore();
+  await picky.set(listKey(FAKE_ALBUM), legacyList(fakeStream(300), 'p99-sharedstreams.icloud.com'));
+  const small = fakeICloud({ photos: 300, refuse: (req) => (req.photoGuids.length > 50 ? 413 : 0) });
+  const got = await loadUntilDone(FAKE_ALBUM, picky, small);
+  assert.deepEqual(got.pop(), { changed: true, count: 300 });
+});
+
+test('a refresh builds beside the photos in use and swaps when complete; a slow list never holds photos up', async () => {
+  const store = memoryStore();
+  const HOUR = 3600000;
+  const old = { ...legacyList(fakeStream(600), 'p99-sharedstreams.icloud.com'), at: Date.now() - 2 * HOUR };
+  await store.set(listKey(FAKE_ALBUM), old);
+  // The list is two hours old and iCloud won't list the album, but the addresses still come: photos first.
+  const noList = fakeICloud({ photos: 600, hang: 'webstream' });
+  const loaded = await loadUntilDone(FAKE_ALBUM, store, noList);
+  assert.deepEqual(loaded[0], { changed: true, count: 600 });
+  assert.ok(noList.calls.every((c) => c.path === 'webasseturls'));
+  const gen1 = albumInfo(await store.head(albumKey(FAKE_ALBUM)), true).gen;
+
+  // Later the list is due. iCloud is slow twice: the photos in use stay, nothing is reported, and it isn't asked
+  // again until the list is next due.
+  const key = albumKey(FAKE_ALBUM);
+  const age = async (ms) => { const m = await store.get(key); m.list.at -= ms; m.list.tried -= ms; await store.set(key, m); };
+  await age(HOUR);
+  assert.equal(albumInfo(await store.head(key), true).due, true);
+  const slowList = fakeICloud({ hang: 'webstream' });
+  const slow = await loadUntilDone(FAKE_ALBUM, store, slowList, { ago: 51500 });
+  assert.deepEqual(slow, [{ more: true }, { changed: false }]);
+  const after = albumInfo(await store.head(key), true);
+  assert.deepEqual([after.ok, after.error, after.due, after.gen], [true, '', false, gen1]);
+
+  // The list changed (two new photos): a new generation is built, and the old one is served until it is whole.
+  await age(HOUR);
+  const grown = fakeICloud({ photos: 602 });
+  assert.deepEqual(await withFetch(grown, () => albumStep(FAKE_ALBUM, store)), { more: true });
+  assert.equal(albumInfo(await store.head(key), true).gen, gen1);
+  assert.equal((await allPhotos(FAKE_ALBUM, store, gen1)).length, 600);
+  const rebuilt = await loadUntilDone(FAKE_ALBUM, store, grown);
+  assert.deepEqual(rebuilt.pop(), { changed: true, count: 602 });
+  const gen2 = albumInfo(await store.head(key), true).gen;
+  assert.notEqual(gen2, gen1);
+  assert.equal((await allPhotos(FAKE_ALBUM, store, gen2)).length, 602);
+  assert.equal((await albumPage(FAKE_ALBUM, store, gen1, 0)).stale, true);
+  assert.equal([...store.rows.keys()].filter((k) => k.startsWith('albumpart:')).length, 2, 'the old parts are gone');
+
+  // Addresses near their expiry are due; "refresh" marks them due too. A second caller waits for the first.
+  const m = await store.get(key);
+  assert.equal(albumInfo({ ...m, live: { ...m.live, at: Date.now() - 30 * 60000, expires: Date.now() + 10 * 60000 } }, true).due, true);
+  assert.equal(albumInfo({ ...m, live: { ...m.live, at: Date.now() - 30 * 60000, expires: Date.now() + 90 * 60000 } }, true).due, false);
+  await albumRefresh(FAKE_ALBUM, store);
+  assert.equal(albumInfo(await store.head(key), true).due, true);
+  await store.set(key, { ...(await store.get(key)), lease: Date.now() + 30000 });
+  assert.deepEqual(await withFetch(grown, () => albumStep(FAKE_ALBUM, store)), { more: true, busy: true });
 });
 
 test('pairing only accepts the right kind of link', () => {

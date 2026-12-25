@@ -1,10 +1,13 @@
 // Settings: the calendar and album links (switched by sending a link from a phone), the look, place and units,
 // birthdays and countdowns, and how the screen behaves. Every change saves as it's made.
-import { S, statusHtml, save, sheet, closeSheet, toast, setState, sun } from '../core.js';
+// The calendar and the album are one component (sourcePanel): what is linked, a look at what it is giving the
+// screen, and Link, Unlink and Switch back. The steps for linking are in a dialog (linkSheet), opened by Link, so a
+// code is only asked for (and the database only touched) when someone is actually linking something.
+import { S, statusHtml, save, sheet, closeSheet, toast, setState, sun, albumStatus, retryAlbum } from '../core.js';
 import { icon } from '../icons.js';
 import { pairing, spaced } from '../connect.js';
 import { qrSvg } from '../qr.js';
-import { api, esc, wall, timeFull, shortDate, DOW3, dowOf } from '../util.js';
+import { api, esc, wall, timeFull, timeShort, tcol, shortDate, DOW3, dowOf, evStart, ymdParts } from '../util.js';
 import { zoneName, zoneOptions, QUIET_FROM, QUIET_TO, RETURN, minutes, hm as hmFor, upcomingDates, dateChange, dateValue, namePlaceholder, dateNote } from '../prefs.js';
 
 const RELEASE = '2.0';
@@ -16,11 +19,15 @@ const MAX_DATES = 6;
 // What each source is called, and how to get its link on an iPhone.
 const KIND = {
   calendar: {
-    title: 'Calendar', noun: 'calendar', icon: 'calendar', type: 'iCloud public calendar', hint: 'webcal://', use: 'Use this calendar',
+    title: 'Calendar', noun: 'calendar', a: 'a', icon: 'calendar', type: 'iCloud public calendar', hint: 'webcal://', use: 'Use this calendar',
+    what: 'events', look: 'Coming up', none: 'Link a calendar and its events show on Home and in Calendar.',
+    privacy: 'Only event titles and times are read. The link is never shown in full.',
     how: 'In the <b>Calendar</b> app, tap <b>Calendars</b>, then the <b>ⓘ</b> beside your family calendar. Turn on <b>Public Calendar</b>, tap <b>Share Link</b>, then <b>Copy</b>.',
   },
   photos: {
-    title: 'Photos', noun: 'album', icon: 'photos', type: 'iCloud shared album', hint: 'https://www.icloud.com/sharedalbum/', use: 'Use this album',
+    title: 'Photos', noun: 'album', a: 'an', icon: 'photos', type: 'iCloud shared album', hint: 'https://www.icloud.com/sharedalbum/', use: 'Use this album',
+    what: 'photos', look: 'Latest photos', none: 'Link a shared album and its photos show on Home and in Photos.',
+    privacy: 'Only photos are shown, never videos. The link is never shown in full.',
     how: 'In the <b>Photos</b> app, open the shared album and tap <b>ⓘ</b>. Turn on <b>Public Website</b>, tap <b>Share Link</b>, then <b>Copy</b>.',
   },
 };
@@ -32,10 +39,14 @@ const fresh = () => ({ typing: false, error: '', using: false, useError: '' });
 const flow = { calendar: fresh(), photos: fresh() };
 
 // ── sources ─────────────────────────────────────────────────────────────────
+// The album can also fail on this side: album/load itself couldn't be reached. The server knows nothing of that.
+const offline = (kind) => kind === 'photos' && !!albumStatus().offline && !S.state.sources.photos.gen;
+const troubled = (kind, src) => src.set && ((!src.loading && !src.ok) || offline(kind));
+
 function sourceStatus(kind, src) {
-  if (!src.set) return '<span class="tag">Not set up</span>';
-  if (src.loading) return `<span class="tag">${icon('timer')}Loading ${kind === 'photos' ? 'photos' : 'events'}</span>`;
-  if (!src.ok) return `<span class="tag accent">${icon('info')}Can’t reach it</span>`;
+  if (!src.set) return '<span class="tag">Not linked</span>';
+  if (troubled(kind, src)) return `<span class="tag accent">${icon('info')}Can’t reach it</span>`;
+  if (src.loading) return `<span class="tag">${icon('timer')}Loading ${KIND[kind].what}</span>`;
   return `<span class="tag ok">${icon('check')}Connected</span>`;
 }
 
@@ -54,8 +65,8 @@ const sentLabel = (p) => (p.device === 'this screen' ? 'Typed on this screen' : 
 
 function sourceSub(kind, src) {
   const k = KIND[kind];
-  if (!src.set) return src.previous?.name ? `Unlinked from ${esc(src.previous.name)}` : 'Connect one to show it here';
-  return [k.type, kind === 'photos' ? src.count && nPhotos(src.count) : src.masked].filter(Boolean).join(' · ');
+  if (!src.set) return src.previous?.name ? `Unlinked from ${esc(src.previous.name)}` : `Link one to show its ${k.what} here`;
+  return [k.type, kind === 'photos' && src.count ? nPhotos(src.count) : '', src.masked].filter(Boolean).join(' · ');
 }
 
 function stepsHtml(kind) {
@@ -89,7 +100,7 @@ function stepsHtml(kind) {
     const use = f.using
       ? `<button class="btn btn--accent" disabled aria-busy="true">${icon('timer')}Switching…</button>`
       : `<button class="btn btn--accent" data-act="use" data-k="${kind}">${k.use}</button>`;
-    const said = f.using ? `<p class="use-m c2">${kind === 'photos' ? `Getting ${nPhotos(pv.count)} ready. This takes a few seconds.` : 'Loading the calendar. This takes a few seconds.'}</p>`
+    const said = f.using ? `<p class="use-m c2">${kind === 'photos' ? `Switching to this album. Its ${nPhotos(pv.count)} load once it’s linked.` : 'Switching to this calendar. This takes a few seconds.'}</p>`
       : f.useError ? `<p class="use-m c2"><span class="err">${esc(f.useError)}</span></p>` : '';
     return `${done(1, 'Copy the public link on an iPhone')}</div>
       ${sentStep()}</div>
@@ -119,33 +130,89 @@ function stepsHtml(kind) {
     <div class="step is-todo"><div class="step-h"><span class="n">3</span><span class="w6">Check it and switch</span></div></div>`;
 }
 
-const unlinkBtn = (kind, src) => (src.set ? `<button class="btn btn--sm btn--soft" data-act="unlink" data-k="${kind}">Unlink</button>` : '');
+// A look at what the source is giving the screen, in a box 128px tall whatever it holds: the next events or the
+// newest photos; how far a first load has got; what went wrong, with Try again; or what linking one would show.
+const MSG = (i, title, text, end = '') => `<div class="well src-msg"><span class="cur-i">${icon(i)}</span><div class="sub"><span class="w6">${title}</span><span class="t1 c2">${text}</span></div>${end}</div>`;
+const retryBtn = (kind) => `<button class="btn btn--sm" data-act="retry" data-k="${kind}">${icon('refresh')}Try again</button>`;
 
-function undoNote(kind) {
-  const prev = S.state.sources[kind].previous;
-  if (!prev?.name) return '';
-  return `<a class="note" data-act="undo" data-k="${kind}">${icon('undo')}Switch back to ${esc(prev.name)} (saved until ${shortDate(wall(Date.parse(prev.until)))})</a>`;
+// The next events, a day at a time, drawn as Home's This week draws them. What fits in the look's 128px: an event
+// is a 24px line, and each day after the first costs another 24px (the space and the rule between days).
+const LOOK_LINES = 5;
+function comingUp() {
+  const now = wall();
+  const timed = S.state.events.filter((e) => !e.allDay && evStart(e) > now).sort((a, b) => (evStart(a) < evStart(b) ? -1 : 1));
+  const days = [];
+  let room = LOOK_LINES;
+  for (const e of timed) {
+    const ymd = evStart(e).slice(0, 10);
+    const last = days[days.length - 1];
+    const cost = last && last.ymd !== ymd ? 2 : 1;
+    if (cost > room) break;
+    room -= cost;
+    if (last && last.ymd === ymd) last.events.push(e);
+    else days.push({ ymd, events: [e] });
+  }
+  return days;
 }
 
-function calendarPanel() {
-  const src = S.state.sources.calendar;
-  return `<div class="panel src"><div class="ph"><span class="h3">Calendar</span><span class="ph-end">${sourceStatus('calendar', src)}</span></div>
-    <div class="well cur"><span class="cur-i">${icon('calendar')}</span>
-      <div class="sub"><span class="w6">${esc(src.name || (src.set ? 'Family calendar' : 'No calendar linked'))}</span><span class="t1 c3 ell">${src.error ? esc(src.error) : sourceSub('calendar', src)}</span></div>
-      ${src.checked ? `<span class="t1 c3">Checked ${timeFull(wall(Date.parse(src.checked)))}</span>` : ''}${unlinkBtn('calendar', src)}</div>
-    <span class="eyebrow sw-l">${src.set ? 'Switch to another calendar' : 'Connect a calendar'}</span>
-    <div id="steps-calendar">${stepsHtml('calendar')}</div>
-    ${undoNote('calendar')}
-    <div class="note">${icon('lock')}Links are kept private and are never shown in full.</div></div>`;
+// How far the album's first load has got. The count comes back with each step of album/load (every few seconds).
+// Before the first one there is no count to show (the album may still have to be listed), so the bar creeps over
+// its first eighth; after that it follows the photos loaded.
+const LIST_PART = 0.125;
+function albumLoad() {
+  const { progress } = S.state.sources.photos;
+  const { busy, since } = albumStatus();
+  const s = busy ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : 0;
+  if (progress?.total) {
+    const part = Math.min(1, progress.done / progress.total);
+    return { fill: LIST_PART + (1 - LIST_PART) * part, title: `${progress.done.toLocaleString('en-US')} of ${nPhotos(progress.total)}`, text: busy ? 'iCloud hands them over a few hundred at a time.' : 'Paused. The screen carries on by itself in a few minutes.', end: `${Math.round(part * 100)}%`, busy };
+  }
+  return { fill: busy ? LIST_PART * (1 - Math.exp(-s / 15)) : 0, title: busy ? 'Asking iCloud for the photos' : 'Waiting for iCloud', text: !busy ? 'The screen asks again by itself in a few minutes.' : s < 10 ? 'The first ones arrive in a few seconds.' : 'A big album takes iCloud up to a minute to list.', end: busy ? `${s} s` : '', busy };
+}
+function albumLoadHtml() {
+  const a = albumLoad();
+  return `<div class="well chk src-load" role="status"><div class="chk-top"><span class="cur-i">${icon('photos')}</span>
+      <div class="sub"><span class="w6 chk-t">${a.title}</span><span class="t1 c2 chk-m">${a.text}</span></div>
+      ${a.busy ? `<span class="t3 w6 tn c3 chk-s">${a.end}</span>` : retryBtn('photos')}</div>
+    <div class="chk-bar"><i style="transform:scaleX(${a.fill.toFixed(3)})"></i></div></div>`;
 }
 
-function photosPanel() {
-  const src = S.state.sources.photos;
-  const thumbs = S.state.photos.slice(0, 3).map((p) => `<img src="${esc(p.t)}" alt="">`).join('');
-  return `<div class="panel twin"><div class="ph"><span class="h3">Photos</span><span class="ph-end">${sourceStatus('photos', src)}</span></div>
-    <div class="well cur">${thumbs && src.set ? `<div class="thumbs">${thumbs}</div>` : `<span class="cur-i">${icon('photos')}</span>`}
-      <div class="sub"><span class="w6">${esc(src.name || (src.set ? 'Shared album' : 'No album linked'))}</span><span class="t1 c3 ell">${src.error ? esc(src.error) : sourceSub('photos', src)}</span></div>
-      <button class="btn btn--sm" data-act="album">${src.set ? 'Switch album' : 'Connect'}</button>${unlinkBtn('photos', src)}</div></div>`;
+function sourceLook(kind, src) {
+  const k = KIND[kind];
+  if (!src.set) return MSG(k.icon, 'Nothing to show yet', k.none);
+  if (troubled(kind, src)) {
+    const why = offline(kind) ? 'The screen couldn’t reach its server.' : esc(src.error || (kind === 'photos' ? 'The album’s photos didn’t load.' : 'Couldn’t reach the calendar.'));
+    const had = kind === 'photos' ? src.gen : src.checked;
+    return MSG('info', kind === 'photos' ? 'Couldn’t load the photos' : 'Couldn’t reach the calendar', `${why} ${had ? `The ${k.what} from before stay up, and the` : 'The'} screen keeps trying by itself.`, retryBtn(kind));
+  }
+  if (src.loading) return kind === 'photos' ? albumLoadHtml() : MSG('timer', 'Reading the calendar from iCloud', 'Its events show here within a minute.');
+  if (kind === 'calendar') {
+    const rows = comingUp().map((d) => `<div class="src-day"><div class="src-day-n"><span class="t3 w6 tn">${ymdParts(d.ymd).d}</span><span class="eyebrow">${DOW3[dowOf(d.ymd)]}</span></div>
+      <div>${d.events.map((e) => `<div class="src-dl"><span class="tm tn">${tcol(timeShort(evStart(e)))}</span><span>${esc(e.title)}</span></div>`).join('')}</div></div>`).join('');
+    return rows ? `<a class="src-evs" data-go="calendar">${rows}</a>` : MSG('calendar', 'Nothing coming up', 'No timed events in the next two weeks.');
+  }
+  const hidden = new Set(S.state.flags.hidden);
+  const four = S.state.photos.filter((p) => !hidden.has(p.id)).slice(0, 4);
+  return `<a class="src-th" data-go="photos">${four.map((p) => `<img src="${esc(p.t)}" alt="">`).join('')}${'<span></span>'.repeat(4 - four.length)}</a>`;
+}
+
+function sourcePanel(kind) {
+  const k = KIND[kind];
+  const src = S.state.sources[kind];
+  const prev = src.previous?.name ? src.previous : null;
+  const eyebrow = !src.set ? k.look : troubled(kind, src) ? 'What happened' : src.loading ? `Loading ${k.what}` : k.look;
+  const link = src.set ? `<button class="btn" data-act="link" data-k="${kind}">Link a new ${k.noun}</button><button class="btn btn--soft" data-act="unlink" data-k="${kind}">Unlink</button>`
+    : `<button class="btn btn--ink" data-act="link" data-k="${kind}">Link ${k.a} ${k.noun}</button>`;
+  const back = prev ? `<button class="btn btn--soft" data-act="undo" data-k="${kind}">${icon('undo')}Switch back</button>` : '';
+  const note = prev ? `${icon('undo')}<span class="ell">Switch back returns to ${esc(prev.name)}, saved until ${shortDate(wall(Date.parse(prev.until)))}.</span>` : `${icon('lock')}${k.privacy}`;
+  return `<div class="panel src" id="src-${kind}"><div class="ph"><span class="h3">${k.title}</span><span class="ph-end">${sourceStatus(kind, src)}</span></div>
+    <div class="well cur"><span class="cur-i">${icon(k.icon)}</span>
+      <div class="sub"><span class="w6 ell">${esc(src.name || (src.set ? (kind === 'photos' ? 'Shared album' : 'Family calendar') : `No ${k.noun} linked`))}</span><span class="t1 c3 ell">${sourceSub(kind, src)}</span></div>
+      ${src.set && src.checked ? `<span class="t1 c3">Checked ${timeFull(wall(Date.parse(src.checked)))}</span>` : ''}</div>
+    <span class="eyebrow src-l">${eyebrow}</span>
+    <div class="src-pv">${sourceLook(kind, src)}</div>
+    <div class="src-act">${back}<span class="src-gap"></span>${link}</div>
+    <div class="note">${note}</div></div>`;
 }
 
 function startPairing(kind) {
@@ -166,26 +233,36 @@ function stopPairing(kind) {
   delete pairs[kind];
 }
 
-// The calendar's steps are in the view; the album's are in a sheet.
-const stepsEl = (kind) => (kind === 'calendar' ? root : document.getElementById('sheet'))?.querySelector(`#steps-${kind}`);
+// The steps are in the dialog, for both.
+const stepsEl = (kind) => document.getElementById('sheet')?.querySelector(`#steps-${kind}`);
 
-// Once a second while a link is being checked: only the seconds, the message and the bar change.
+// Once a second while a link is being checked or the album's first load is running: only the seconds, the message
+// and the bar change.
 let ticker = 0;
 function ticking() {
   if (ticker) return;
   ticker = setInterval(() => {
     let any = false;
+    const set = (el, sel, text) => { const x = el.querySelector(sel); if (x && x.textContent !== text) x.textContent = text; };
     for (const kind of ['calendar', 'photos']) {
       const p = pairs[kind];
       const el = p?.status === 'checking' && stepsEl(kind);
       if (!el) continue;
       any = true;
       const s = checkSecs(p);
-      const set = (sel, text) => { const x = el.querySelector(sel); if (x && x.textContent !== text) x.textContent = text; };
-      set('.chk-s', `${s} s`);
-      set('.chk-m', checkMsg(kind, p, s));
+      set(el, '.chk-s', `${s} s`);
+      set(el, '.chk-m', checkMsg(kind, p, s));
       const bar = el.querySelector('.chk-bar i');
       if (bar) bar.style.transform = `scaleX(${checkFill(kind, s).toFixed(3)})`;
+    }
+    const load = root?.querySelector('.src-load');
+    if (load && albumStatus().busy) {
+      any = true;
+      const a = albumLoad();
+      set(load, '.chk-t', a.title);
+      set(load, '.chk-m', a.text);
+      set(load, '.chk-s', a.end);
+      load.querySelector('.chk-bar i').style.transform = `scaleX(${a.fill.toFixed(3)})`;
     }
     if (!any) { clearInterval(ticker); ticker = 0; }
   }, 1000);
@@ -200,15 +277,18 @@ function drawSteps(kind) {
   if (document.activeElement?.tagName !== 'INPUT') form.link.focus();
 }
 
-// The album's steps, in a sheet so the left column keeps its shape.
-function albumSheet() {
-  sheet(S.state.sources.photos.set ? 'Switch album' : 'Connect an album', `<div class="src-sheet" id="steps-photos"></div>${undoNote('photos')}`, {
+// Linking a calendar or an album: the same three steps, in a dialog. The code is asked for when it opens and
+// dropped when it closes.
+function linkSheet(kind) {
+  const k = KIND[kind];
+  sheet(S.state.sources[kind].set ? `Link a new ${k.noun}` : `Link ${k.a} ${k.noun}`, `<div class="src-sheet" id="steps-${kind}"></div>
+    <div class="note src-sheet-n">${icon('lock')}Links are kept private and are never shown in full.</div>`, {
     wide: true,
     onAct: (name, t) => act(name, t),
-    onClose: () => stopPairing('photos'),
+    onClose: () => stopPairing(kind),
   });
-  startPairing('photos');
-  drawSteps('photos');
+  startPairing(kind);
+  drawSteps(kind);
 }
 
 // Both sources switch the same way. The button says it's working until the server answers, and the answer is the
@@ -247,8 +327,7 @@ async function useSource(kind) {
   }
   setState(st);
   const src = S.state.sources[kind];
-  if (kind === 'photos') closeSheet();
-  else startPairing(kind);
+  closeSheet();
   draw();
   const loading = src.loading ? (kind === 'photos' ? ' Its photos are loading.' : ' Its events are loading.') : '';
   toast(`Switched to ${src.name || KIND[kind].noun}.${loading}`, from && from !== src.name ? { action: 'Undo', onAction: () => undo(kind) } : {});
@@ -294,6 +373,22 @@ async function undo(kind) {
   } catch {
     toast('Couldn’t switch back. Try again.');
   }
+}
+
+// Try again, on a source that couldn't be reached. The album has a loader of its own; the calendar is read again
+// with the state.
+let retrying = false;
+async function retry(kind) {
+  if (kind === 'photos') return retryAlbum();
+  if (retrying) return;
+  retrying = true;
+  try {
+    setState(await api('state', { timeout: 30000 }));
+    if (!S.state.sources.calendar.ok && !S.state.sources.calendar.loading) toast('Still can’t reach the calendar.');
+  } catch {
+    toast('Couldn’t reach the server. Try again in a minute.');
+  }
+  retrying = false;
 }
 
 async function typed(form) {
@@ -523,10 +618,10 @@ function draw() {
   if (!root) return;
   root.innerHTML = `<header class="hdr"><div class="hdr-t"><h1>Settings</h1><span class="hdr-sub">Changes are saved as you make them</span></div>
     <div class="hdr-end"><div class="status">${statusHtml()}</div></div></header>
-    <main class="body"><section class="stack">${calendarPanel()}${photosPanel()}</section>
+    <main class="body"><section class="stack">${sourcePanel('calendar')}${sourcePanel('photos')}</section>
       <section class="stack">${lookPanel()}${generalPanel()}</section>
       <section class="stack">${datesPanel()}${screenPanel()}${thisScreen()}</section></main>`;
-  drawSteps('calendar');
+  if (root.querySelector('.src-load')) ticking();
 }
 
 async function act(name, t) {
@@ -534,9 +629,10 @@ async function act(name, t) {
   if (name === 'type') { flow[kind].typing = true; return drawSteps(kind); }
   if (name === 'again') { startPairing(kind); return drawSteps(kind); }
   if (name === 'use') return useSource(kind);
-  if (name === 'undo') { if (kind === 'photos') closeSheet(); return undo(kind); }
+  if (name === 'undo') return undo(kind);
   if (name === 'unlink') return unlinkSheet(kind);
-  if (name === 'album') return albumSheet();
+  if (name === 'link') return linkSheet(kind);
+  if (name === 'retry') return retry(kind);
   if (name === 'mode') return save('appearance', { mode: t.dataset.v });
   if (name === 'set') {
     const v = t.dataset.f === 'weekStart' ? +t.dataset.v : t.dataset.v;
@@ -563,9 +659,8 @@ async function act(name, t) {
 }
 
 export default {
-  render(el, { fresh }) {
+  render(el) {
     root = el;
-    if (fresh || !pairs.calendar) startPairing('calendar');
     draw();
   },
   tick(el) {

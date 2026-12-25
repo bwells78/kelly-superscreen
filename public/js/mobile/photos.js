@@ -94,8 +94,11 @@ register('photos', {
   html() {
     const s = M.state;
     const all = s.photos.length - s.flags.hidden.filter((id) => s.photos.some((p) => p.id === id)).length;
+    const src = s.sources.photos;
     if (!s.photos.length) {
-      return `${top('Photos')}<section class="panel state">${icon('image')}<h1>No photos yet</h1><p class="c2">${s.sources.photos.set ? 'The shared album is empty, or can’t be reached right now.' : 'Connect a shared album in Settings on the screen, and its photos show here.'}</p></section>`;
+      return `${top('Photos')}<section class="panel state">${icon('image')}<h1>${src.set && src.loading ? 'Loading photos' : 'No photos yet'}</h1><p class="c2">${!src.set ? 'Connect a shared album in Settings on the screen, and its photos show here.'
+        : src.loading ? `The screen is loading the album’s photos${src.progress?.total ? ` (${src.progress.done.toLocaleString('en-US')} of ${src.progress.total.toLocaleString('en-US')} so far)` : ''}. Open this page again in a few minutes.`
+          : src.ok ? 'The shared album is empty.' : `The screen couldn’t load the album’s photos. ${esc(src.error || '')} Settings on the screen has Try again.`}</p></section>`;
     }
     const list = shown();
     return `${top('Photos', `${esc(s.sources.photos.name || 'Shared album')} · ${plural(all, 'photo')}`)}

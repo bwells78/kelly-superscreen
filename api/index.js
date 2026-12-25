@@ -3,7 +3,8 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { sql, cacheGet, cacheSet, cachedWithMeta, ensureSchema } from '../lib/db.js';
 import { loadCalendar, eventsBetween, previewCalendar, todayInTz } from '../lib/calendar.js';
 import { loadWeather } from '../lib/weather.js';
-import { loadAlbum, previewAlbum, relistAlbum, sameList, isLegacyAlbum, LIST_AGE } from '../lib/photos.js';
+import { loadAlbum, previewAlbum, isLegacyAlbum } from '../lib/photos.js';
+import { albumKey, listKey, albumInfo, albumStep, albumPage, albumRefresh } from '../lib/album.js';
 import { saveBirthdays, allBirthdays, deleteBirthday } from '../lib/birthdays.js';
 import { buildCountdowns } from '../lib/countdowns.js';
 import { listItems, addItem, toggleItem, deleteItem, clearChecked, useTodoist } from '../lib/lists.js';
@@ -40,13 +41,16 @@ const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 
 // ── data loaders, cached in frame_cache ──────────────────────────────────────
 const calKey = (url) => `cal:${hash(url)}`;
-const albumKey = (url) => `album:${hash(url)}`;
-// A legacy album's list of photos, without image addresses (see loadLegacyAlbum). Kept by the check, so
-// "Use this album" and later refreshes don't wait for iCloud to list a big album again.
-const listKey = (url) => `albumlist:${hash(url)}`;
-const errKey = (url) => `albumerr:${hash(url)}`;
 const EMPTY = { data: null, ok: false, updated: null };
-const ALBUM_AGE = 40 * MIN;
+// frame_cache, as lib/album.js uses it. head() is an album's row without any photos (rows written before the
+// photos were kept in parts held them all).
+const albumStore = {
+  head: async (key) => (await sql`SELECT data - 'photos' AS data FROM frame_cache WHERE key = ${key}`)[0]?.data ?? null,
+  get: async (key) => (await sql`SELECT data FROM frame_cache WHERE key = ${key}`)[0]?.data ?? null,
+  many: (keys) => sql`SELECT key, data FROM frame_cache WHERE key = ANY(${keys})`,
+  set: cacheSet,
+  drop: (prefix, keep) => sql`DELETE FROM frame_cache WHERE key LIKE ${`${prefix}%`} AND key NOT LIKE ${`${keep}%`}`,
+};
 // The state never waits longer than this for the calendar; after that it goes out with the copy cached before.
 const STATE_WAIT = 8000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -61,31 +65,20 @@ async function calendarData(stored) {
   return hit ? { data: hit.data, updated: hit.updated, ok: true, loading: true } : { ...EMPTY, loading: true };
 }
 
-async function loadAlbumWithList(url, options = {}) {
+// The link check keeps a legacy album's list of photos, so "Use this album" doesn't wait for iCloud to list a big
+// album a second time.
+async function checkAlbum(url, deadline) {
   const saved = await cacheGet(listKey(url));
-  return loadAlbum(url, { ...options, list: saved?.data, onList: (list) => cacheSet(listKey(url), list) });
+  return loadAlbum(url, { preview: true, deadline, list: saved?.data, onList: (list) => cacheSet(listKey(url), list) });
 }
 
-// The state only reads the album from the cache: iCloud can take most of a minute over a big album, so the photos
-// are loaded by a call of their own (album/load), which the screen makes when this says the album is due.
-// Apple's image addresses expire, so they're asked for again every ALBUM_AGE, and a legacy album's list every LIST_AGE.
+// The state only reads what is known about the album (lib/album.js): iCloud can take minutes over a big one, so
+// its photos are loaded by calls of their own (album/load), which the screen makes when this says the album is due,
+// and fetched by the screen with photos?gen=… when the generation in use changes.
 async function albumData(stored) {
   const url = sourceUrl(stored, 'photos');
-  if (!url) return EMPTY;
-  const [rows, listed] = await Promise.all([
-    settle(sql`SELECT key, data, updated FROM frame_cache WHERE key IN (${albumKey(url)}, ${errKey(url)})`, []),
-    isLegacyAlbum(url) ? settle(sql`SELECT (data->>'at')::bigint AS at FROM frame_cache WHERE key = ${listKey(url)}`, []) : null,
-  ]);
-  const album = rows.find((r) => r.key === albumKey(url));
-  const err = rows.find((r) => r.key === errKey(url));
-  const failed = !!err && (!album || new Date(err.updated) > new Date(album.updated));
-  const expires = album?.data?.expires ? new Date(album.data.expires).getTime() : NaN;
-  const stale = !album || Date.now() - new Date(album.updated) >= ALBUM_AGE || expires - Date.now() < 15 * MIN;
-  const listDue = !!listed && !(Date.now() - Number(listed[0]?.at) < LIST_AGE);
-  return {
-    data: album?.data || null, updated: album ? new Date(album.updated) : null,
-    ok: !!album && !failed, loading: !album && !failed, error: failed ? err.data.error : '', due: stale || listDue,
-  };
+  if (!url) return { ...EMPTY, gen: '', count: 0 };
+  return albumInfo(await settle(albumStore.head(albumKey(url))), isLegacyAlbum(url));
 }
 
 // The name a calendar or album link was last loaded as (for "Switch back"), without loading it again.
@@ -110,7 +103,7 @@ function sources(stored, cal, album) {
   const p = sourceInfo(stored, 'photos');
   return {
     calendar: { ...c, name: c.name || cal.data?.name || '', ok: cal.ok, checked: cal.updated, error: cal.ok ? '' : cal.error || '', loading: !!cal.loading },
-    photos: { ...p, name: p.name || album.data?.name || '', ok: album.ok, checked: album.updated, error: album.ok ? '' : album.error || '', count: album.data?.photos?.length || 0, loading: !!album.loading, due: !!album.due },
+    photos: { ...p, name: p.name || album.name || '', ok: album.ok, checked: album.updated, error: album.ok ? '' : album.error || '', count: album.count, gen: album.gen, progress: album.progress || null, loading: !!album.loading, due: !!album.due },
   };
 }
 
@@ -133,7 +126,6 @@ async function state() {
     note,
     countdowns: buildCountdowns(today, { birthdays, countdowns: settings.countdowns }),
     birthdays: birthdays.map(({ name, month, day, year }) => ({ name, month, day, year })),
-    photos: album.data?.photos || [],
     flags: { fav: flags.filter((f) => f.kind === 'photo').map((f) => f.key), hidden: flags.filter((f) => f.kind === 'hidden').map((f) => f.key) },
     verse: { ...verse, fav: !!(await settle(sql`SELECT 1 FROM frame_flags WHERE kind = 'verse' AND key = ${verse.ref}`, [])).length },
   };
@@ -167,8 +159,7 @@ async function checkPairing(row, settings, deadline) {
       await cacheSet(calKey(row.value), cal);
       preview = { ok: true, ...previewCalendar(cal) };
     } else if (row.kind === 'photos') {
-      const album = await loadAlbumWithList(row.value, { preview: true, deadline });
-      preview = { ok: true, ...previewAlbum(album) };
+      preview = { ok: true, ...previewAlbum(await checkAlbum(row.value, deadline)) };
     } else {
       preview = { ok: true, ...(await lookupVerse(row.value, settings.general.translation)), translation: TRANSLATIONS[settings.general.translation].abbr };
     }
@@ -361,35 +352,21 @@ export default {
         await finishPairing(row.code);
         return json(await state());
       }
-      // The screen loads the album's photos with this when the state says they're due, in the background. Each call
-      // does one slow thing inside the time budget: list a legacy album again (then more: true, and the screen calls
-      // again for the image addresses), or ask for the image addresses.
+      // The screen loads the album's photos with this when the state says they're due, in the background, and
+      // calls again for as long as the answer says there is more (see lib/album.js).
       if (path === 'album/load' && POST) {
+        const { retry } = await body(request);
         const { stored } = await loadSettings();
         const u = sourceUrl(stored, 'photos');
         if (!u) return json({ changed: false });
-        const deadline = started + CHECK_BUDGET;
-        try {
-          if (isLegacyAlbum(u)) {
-            const saved = (await cacheGet(listKey(u)))?.data;
-            if (!saved?.items?.length || Date.now() - saved.at >= LIST_AGE) {
-              const list = await relistAlbum(u, saved, deadline);
-              await cacheSet(listKey(u), list === saved ? { ...saved, at: Date.now() } : list);
-              if (!sameList(list, saved)) await sql`UPDATE frame_cache SET updated = to_timestamp(0) WHERE key = ${albumKey(u)}`;
-              return json({ more: true });
-            }
-          }
-          const rows = await sql`SELECT updated FROM frame_cache WHERE key = ${albumKey(u)}`;
-          if (rows[0] && Date.now() - new Date(rows[0].updated) < ALBUM_AGE) return json({ changed: false });
-          await cacheSet(albumKey(u), await loadAlbumWithList(u, { deadline }));
-          await sql`DELETE FROM frame_cache WHERE key = ${errKey(u)}`;
-          return json({ changed: true });
-        } catch (err) {
-          console.error(`album: ${err.message}`);
-          if (err.slow) return json({ changed: false, error: err.message });
-          await cacheSet(errKey(u), { error: err.message });
-          return json({ changed: true, error: err.message });
-        }
+        return json(await albumStep(u, albumStore, { started, retry: !!retry }));
+      }
+      // The photos in use, a few parts at a time. The screen asks when the state names a generation it doesn't have.
+      if (path === 'photos' && !POST) {
+        const { stored } = await loadSettings();
+        const u = sourceUrl(stored, 'photos');
+        if (!u) return json({ stale: true, gen: '' });
+        return json(await albumPage(u, albumStore, url.searchParams.get('gen') || '', url.searchParams.get('from')));
       }
       if (path === 'source/unlink' && POST) {
         const { kind } = await body(request);
@@ -475,7 +452,7 @@ export default {
         if (cal) keys.push(calKey(cal));
         await sql`DELETE FROM frame_cache WHERE key = ANY(${keys})`;
         // The album keeps its photos until album/load has new ones: it's only marked as due.
-        if (album) await sql`UPDATE frame_cache SET updated = to_timestamp(0) WHERE key = ${albumKey(album)}`;
+        if (album) await albumRefresh(album, albumStore);
         return json(await state());
       }
       return json({ error: 'not found' }, 404);

@@ -1,10 +1,11 @@
 // The wall screen: rail, views, and the loops that keep it current.
 // The database is only touched by the state refresh (every 15 minutes, hourly in quiet hours), by loading the shared
-// album's photos when they're due (every 40 minutes or so, see albumPhotos in core.js) and by taps.
+// album's photos when a state says they're due (before their image addresses expire, see albumPhotos in core.js)
+// and by taps.
 import { token } from '/shared.js';
 import { installSprite, icon } from './icons.js';
 import { api, wall } from './util.js';
-import { S, register, mount, go, setState, tickView, applyLook, sheetAct, sheetOpen, closeSheet, inQuietHours, view } from './core.js';
+import { S, register, mount, go, setState, tickView, applyLook, sheetAct, sheetOpen, closeSheet, inQuietHours, view, preloadPhotos, onPhotos } from './core.js';
 import home from './views/home.js';
 import calendar from './views/calendar.js';
 import photos from './views/photos.js';
@@ -25,6 +26,8 @@ register({ home, calendar, photos, verses, weather, settings });
 mount(document.querySelector('.view'));
 
 window.FRAME_STARTED = true;
+// The backdrop follows Home's photo from whichever view the screen is on, also when the album's photos arrive.
+onPhotos(() => { if (S.view !== 'home') backdropPhoto(homePhoto()); });
 
 // Until the first state arrives the view area says what's happening, so the screen is never just the rail.
 const boot = document.getElementById('boot');
@@ -40,6 +43,7 @@ async function load() {
     // ?view=weather opens a view first (handy for previews).
     const start = new URLSearchParams(location.search).get('view');
     if (!S.state && start) go(start);
+    if (!S.state) await preloadPhotos(state.sources?.photos);
     setState(state);
     boot.hidden = true;
     tries = 0;

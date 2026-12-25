@@ -1,17 +1,49 @@
-/* Settings. Three columns on one 64px row grid. The columns split at shared heights: the two lower
-   panels on the left and right are twins, and rows in General sit on the same lines as rows in Screen. */
+/* Settings. Three columns. The left one is the calendar and the album: two panels that are one component, the
+   same height and the same rows, so a row in one sits on the same line as its twin whatever either is doing.
+   Rows in General sit on the same lines as rows in Screen. */
 .v-settings .body { grid-template-columns: 704px 528px 504px; }
 .v-settings .list { flex: none; padding-bottom: var(--sp-2); }
 .v-settings .list.grow { flex: 1; }
 
-/* data sources */
+/* data sources: title, what is linked (80), a caption, a look at what it gives the screen (128), the buttons (56)
+   and a note. 24 + 32 + 16 + 80 + 24 + 20 + 12 + 128 + 24 + 56 + 12 + 20 + 24 = 472, two to a column. */
 .src { flex: 1; display: flex; flex-direction: column; }
+.src-l { flex: none; margin: var(--sp-6) 0 var(--sp-3); }
+.src-pv { flex: none; height: 128px; display: flex; }
+.src-pv > * { flex: 1; min-width: 0; }
+.src-act { flex: none; display: flex; gap: var(--sp-2); margin-top: var(--sp-6); }
+.src-act .btn--ink { min-width: 240px; }
+/* Link and Unlink sit at the right, the same in both panels; Switch back, when there is one, at the left over its note. */
+.src-gap { flex: 1; }
+.src > .note { flex: none; margin-top: var(--sp-3); min-width: 0; }
+/* what's coming up, set as Home's This week is: the day (24px figure and caps weekday), then its events at 16/24,
+   on the same three sightlines from the panel edge (dates at 24px, times at 112px, titles at 184px) */
+.src-evs { display: flex; flex-direction: column; justify-content: flex-start; }
+.src-day { flex: none; display: grid; grid-template-columns: 76px minmax(0, 1fr); column-gap: var(--sp-3); align-items: baseline; padding: 12px 0; }
+.src-day:first-child { padding-top: 0; }
+.src-day:last-child { padding-bottom: 0; }
+.src-day + .src-day { box-shadow: inset 0 1px 0 var(--line); }
+.src-day > div:nth-child(2) { min-width: 0; }
+.src-day-n { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.src-day-n > * { line-height: 24px; }
+.src-dl { display: grid; grid-template-columns: 72px minmax(0, 1fr); font-size: var(--fs-1); line-height: 24px; letter-spacing: 0; font-weight: 500; white-space: nowrap; }
+.src-dl > :last-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.src-dl .tm { font-weight: 400; color: var(--ink-3); }
+/* the newest four photos: 4 × 152 + 3 × 16 = 656 */
+.src-th { display: flex; gap: var(--sp-4); }
+.src-th img, .src-th span { flex: 1; min-width: 0; height: 128px; border-radius: var(--r-thumb); object-fit: cover; background: var(--inset); }
+/* nothing linked, or it couldn't be reached */
+.src-msg { display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-5) 0 var(--sp-4); }
+.src-msg .sub { flex: 1; gap: var(--sp-1); }
+.src-msg .t1 { white-space: normal; }
+/* the album's first load */
+.src-load { display: flex; flex-direction: column; justify-content: center; padding: 0 var(--sp-5) 0 var(--sp-4); }
+.src-load .sub { gap: var(--sp-1); }
 .cur { flex: none; height: 80px; display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-4); white-space: nowrap; }
 .cur-i { width: 48px; height: 48px; border-radius: var(--r-ctl); background: var(--ctl); display: grid; place-items: center; flex: none; color: var(--ink-2); }
 .cur-i .i { font-size: 26px; }
 .cur .sub { flex: 1; }
 .cur > .i { font-size: 20px; color: var(--ink-4); stroke-width: 2.25; margin-right: var(--sp-1); }
-.sw-l { margin: var(--sp-6) 0 var(--sp-2); }
 .step-h { height: 56px; display: flex; align-items: center; gap: var(--sp-3); white-space: nowrap; }
 .step-h .t1 { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .step-h .t1 .i { font-size: 18px; }
@@ -46,8 +78,6 @@
 .chk-s { flex: none; }
 .chk-bar { height: 8px; margin-top: var(--sp-4); border-radius: 4px; background: var(--inset-2); overflow: hidden; }
 .chk-bar i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; }
-.src > .note { margin-top: auto; }
-.src > .note + .note { margin-top: var(--sp-2); }
 
 .or { margin: var(--sp-2) 0; display: flex; align-items: center; gap: var(--sp-3); }
 .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
@@ -78,3 +108,4 @@
 .date-in input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; opacity: 0; }
 .sheet-box .seg--fill { margin-top: var(--sp-4); }
 .sheet-box .src-sheet .step:first-child { box-shadow: none; }
+.src-sheet-n { margin-top: var(--sp-2); padding-top: var(--sp-4); box-shadow: inset 0 1px 0 var(--line); }

@@ -54,9 +54,10 @@ Edit [`lib/config.js`](lib/config.js): your household's name, time zone and loca
 
 On the screen, open **Settings**.
 
-- **Calendar:** on an iPhone, open the Calendar app, tap **Calendars**, then the ⓘ beside the family calendar. Turn on **Public Calendar**, tap **Share Link**, then **Copy**. Scan the code in Settings with the phone's camera, paste the link, and the screen shows the calendar it found and its next few events. Tap **Use this calendar**. The old one is kept for 7 days in case you want to switch back. Any public iCal (`webcal://`) link works.
-- **Photos:** in the Photos app, open a shared album, tap ⓘ, turn on **Public Website**, then **Share Link** and **Copy**. In Settings, tap **Switch album** and do the same. (This reads the album's public web page, which is unofficial and could change. The last good list is kept if it does.)
-- **Typing instead:** each step also has a **Type it here** box on the screen.
+- **Calendar:** on an iPhone, open the Calendar app, tap **Calendars**, then the ⓘ beside the family calendar. Turn on **Public Calendar**, tap **Share Link**, then **Copy**. In Settings, tap **Link a calendar**, scan the code with the phone's camera, paste the link, and the screen shows the calendar it found and its next few events. Tap **Use this calendar**. The old one is kept for 7 days in case you want to switch back. Any public iCal (`webcal://`) link works.
+- **Photos:** in the Photos app, open a shared album, tap ⓘ, turn on **Public Website**, then **Share Link** and **Copy**. In Settings, tap **Link an album** and do the same. A big album loads a few hundred photos at a time, and Settings shows how far it has got; if it can't load, Settings says why and offers **Try again**. (This reads the album's public web page, which is unofficial and could change. The photos already on the screen are kept if it does.)
+- **Typing instead:** each has a **Type it here** box on the screen.
+- **Unlink** and **Switch back** work the same for both.
 - **Lists:** stored in your database, or set `TODOIST_TOKEN`, `TODOIST_SHOPPING_PROJECT` and `TODOIST_TODO_PROJECT` (the project id is in the project's URL) to sync with [Todoist](https://todoist.com).
 
 ### 4. Put it on the wall

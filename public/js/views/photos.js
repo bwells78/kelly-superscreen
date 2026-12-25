@@ -44,7 +44,11 @@ function library() {
     + g.photos.map((p) => `<a class="th" data-act="open" data-id="${esc(p.id)}"><img src="${esc(p.t)}" alt="" loading="lazy" decoding="async">${f.has(p.id) ? `<span class="th-fav">${icon('heart', 'fill')}</span>` : ''}</a>`).join('')
     + '</div>').join('');
   const years = [...new Set(list.map((p) => dayOf(p).slice(0, 4)))];
-  const empty = P.filter === 'fav' ? 'Tap Favorite on a photo to keep it here.' : 'No photos yet. Add some to the shared album and they show up here within the hour.';
+  const src = S.state.sources.photos;
+  const empty = P.filter === 'fav' ? 'Tap Favorite on a photo to keep it here.'
+    : src.set && src.loading ? 'The album’s photos are loading. They show up here by themselves; Settings shows how far it has got.'
+      : src.set && !src.ok ? 'Couldn’t load the album’s photos. Settings says why, and has Try again.'
+        : 'No photos yet. Add some to the shared album and they show up here within the hour.';
   return `<section class="panel lib"><div class="lib-scroll" data-scroll>${html || `<p class="lib-empty">${empty}</p>`}</div>
     <div class="years t2 tn">${years.slice(0, 18).map((y, i) => `<button${i ? '' : ' class="on"'} data-act="year" data-y="${y}">${y}</button>`).join('')}</div></section>`;
 }
@@ -104,7 +108,7 @@ function header() {
   const src = S.state.sources.photos;
   const total = S.state.photos.length;
   const favs = S.state.flags.fav.length;
-  const sub = src.name ? `${plural(total, 'photo')} from “${esc(src.name)}”` : 'No album connected yet';
+  const sub = !src.name ? 'No album connected yet' : !total && src.loading ? `Loading photos from “${esc(src.name)}”` : `${plural(total, 'photo')} from “${esc(src.name)}”`;
   return `<header class="hdr"><div class="hdr-t"><h1>Photos</h1><span class="hdr-sub">${sub}</span></div>
     <div class="hdr-end">
       <div class="seg"><button${P.filter === 'all' ? ' class="on"' : ''} data-act="filter" data-v="all">All</button><button${P.filter === 'fav' ? ' class="on"' : ''} data-act="filter" data-v="fav">Favorites <span class="n tn">${favs}</span></button></div>

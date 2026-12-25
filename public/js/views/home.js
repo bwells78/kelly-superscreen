@@ -48,7 +48,11 @@ const timeFull = (w) => { const c = clock(w); return c.ap ? `${c.t} ${c.ap}` : c
 // is being replaced.
 function photoPic() {
   const p = homePhoto();
-  if (!p) return `<span class="photo-none">${icon('image')}<span class="t2 w5">Photos from your shared album show here</span></span>`;
+  if (!p) {
+    const src = S.state.sources.photos;
+    const say = src.set && src.loading ? 'Loading photos from your shared album' : src.set && !src.ok ? 'Couldn’t load the photos. Settings says why.' : 'Photos from your shared album show here';
+    return `<span class="photo-none">${icon('image')}<span class="t2 w5">${say}</span></span>`;
+  }
   const when = p.d && S.state.settings.slideshow.showDate ? (() => { const d = wall(p.d); return `${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`; })() : '';
   return `<img class="cover" src="${esc(p.u)}" alt="" style="object-position:50% 42%">${when ? `<span class="photo-cap">${when}</span>` : ''}`;
 }

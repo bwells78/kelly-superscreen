@@ -2,6 +2,10 @@
 // No accounts, no database. The sample data matches the design mockups (they're set on Wednesday, Dec 23, 2026,
 // and the data moves with today's date).
 //   npm run app   →   open http://localhost:4180/?k=app   (&at=15:42 pretends it's 3:42 PM)
+// The shared album runs through the real loader (lib/album.js) against a pretend iCloud and an in-memory cache, so
+// linking an album here loads it in the same steps as the real thing:
+//   ALBUM_PHOTOS=3736 npm run app   a newly linked album has that many photos (64 otherwise)
+//   ALBUM_DOWN=1                    iCloud doesn't answer for a new album's photos until Try again is tapped
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +15,8 @@ import { buildCountdowns } from '../lib/countdowns.js';
 import { verseFor, builtInText, TRANSLATIONS } from '../lib/verses.js';
 import { defaults } from '../lib/settings.js';
 import { checkValue, deviceName } from '../lib/pairing.js';
+import { albumToken, loadAlbum, previewAlbum } from '../lib/photos.js';
+import { albumKey, listKey, albumInfo, albumStep, albumPage } from '../lib/album.js';
 import { cleanNote } from '../public/js/note.js';
 import * as cfg from '../lib/config.js';
 
@@ -154,7 +160,8 @@ const weather = () => {
 let settings = defaults();
 const sources = {
   calendar: { set: true, from: 'env', name: 'Ben’s test calendar', masked: 'link ending 7Qk2', previous: null, ok: true, checked: dayAt(0, 15, 30).toISOString(), error: '', code: '', loading: false },
-  photos: { set: true, from: 'env', name: 'Katelyn & Ava', masked: 'link ending x9Rt', previous: null, ok: true, checked: dayAt(0, 14, 10).toISOString(), error: '', count: 248, code: '', loading: false, due: false },
+  // What is known about the album's photos (ok, count, gen, progress, loading, due…) comes from the loader: albumSource().
+  photos: { set: true, from: 'env', name: 'Katelyn & Ava', masked: 'link ending x9Rt', previous: null, code: '', url: 'https://www.icloud.com/sharedalbum/#B0SAMPLEx9Rt' },
 };
 const BIRTHDAYS = [
   { name: 'Mimi', month: 12, day: 31, year: 1956 }, { name: 'Buddy', month: 2, day: 12, year: 1979 }, { name: 'Ava', month: 4, day: 9, year: 2014 },
@@ -173,18 +180,77 @@ let versePin = null;
 // "Mix" verses would replace some built-in days; the local app keeps the daily schedule so it matches the mockups.
 const verseOn = (d) => verseFor(d, settings.general.translation, asCustom().filter((v) => v.show !== 'mix'), versePin);
 
-const state = () => {
+// ── the shared album: the real loader, a pretend iCloud and a cache in memory ──
+const cache = new Map();
+const copy = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
+const albumStore = {
+  head: async (key) => copy(cache.get(key)),
+  get: async (key) => copy(cache.get(key)),
+  many: async (keys) => keys.filter((k) => cache.has(k)).map((key) => ({ key, data: copy(cache.get(key)) })),
+  set: async (key, data) => { cache.set(key, copy(data)); },
+  drop: async (prefix, keep) => { for (const k of [...cache.keys()]) if (k.startsWith(prefix) && !k.startsWith(keep)) cache.delete(k); },
+};
+const SAMPLE_TOKEN = 'B0SAMPLEx9Rt';
+const NEW_COUNT = Number(process.env.ALBUM_PHOTOS) || 64;
+// A newly linked album: NEW_COUNT photos, newest first, a few a day going back from yesterday.
+const newPhotos = Array.from({ length: NEW_COUNT }, (_, i) => ({ id: `n${i}`, pic: IDS[(i * 7 + 3) % IDS.length], w: 1600, h: 1100, d: Date.now() - DAY - i * 5 * 3600000, by: PEOPLE_BY[i % 5] }));
+const picOf = (p) => (p.pic ? { t: `/id/${p.pic}/300/300`, u: `/id/${p.pic}/1600/1100` } : { t: new URL(p.t).pathname, u: new URL(p.u).pathname });
+const albumOf = (token) => (token === SAMPLE_TOKEN ? { name: 'Katelyn & Ava', photos } : { name: 'Kelly Christmas 2026', photos: newPhotos, slow: true });
+// iCloud takes about 16 ms for each photo whose address is asked for, and most of a minute to list a big album the
+// first time (CHECK_SECONDS). ALBUM_DOWN: it doesn't answer for a new album's addresses until Try again is tapped.
+const listed = new Set();
+let icloudDown = !!process.env.ALBUM_DOWN;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, options = {}) => {
+  const m = /^https:\/\/[^/]*sharedstreams\.icloud\.com\/([^/]+)\/sharedstreams\/(\w+)$/.exec(String(url));
+  if (!m) return realFetch(url, options);
+  const [, token, what] = m;
+  const album = albumOf(token);
+  const req = JSON.parse(options.body);
+  const answer = (data) => new Response(JSON.stringify(data), { status: 200 });
+  const hang = () => new Promise((_, reject) => options.signal?.addEventListener('abort', () => reject(options.signal.reason)));
+  if (what === 'webstream') {
+    if (album.slow) await wait(listed.has(token) ? 1000 : CHECK_MS.photos);
+    listed.add(token);
+    return answer({ streamName: album.name, photos: album.photos.map((p) => ({
+      photoGuid: p.id, dateCreated: new Date(p.d).toISOString(), contributorFirstName: p.by,
+      derivatives: { 342: { checksum: `t-${p.id}`, width: '342', height: '342' }, 2049: { checksum: `f-${p.id}`, width: String(p.w), height: String(p.h) } },
+    })) });
+  }
+  // (The check's three thumbnails still come, so the album can be linked and then fail to load.)
+  if (album.slow && icloudDown && req.photoGuids.length > 10) return hang();
+  if (album.slow) await wait(req.photoGuids.length * 16);
+  const byId = new Map(album.photos.map((p) => [p.id, p]));
+  const items = {};
+  for (const g of req.photoGuids) {
+    const pic = picOf(byId.get(g));
+    items[`t-${g}`] = { url_location: 'picsum.photos', url_path: pic.t, url_expiry: new Date(Date.now() + 2 * 3600000).toISOString() };
+    items[`f-${g}`] = { url_location: 'picsum.photos', url_path: pic.u, url_expiry: new Date(Date.now() + 2 * 3600000).toISOString() };
+  }
+  return answer({ items, locations: { 'picsum.photos': { scheme: 'https', hosts: ['picsum.photos'] } } });
+};
+// Any album link stands for a pretend album here, so nothing is ever asked of the real iCloud.
+const demoAlbum = (value) => `https://www.icloud.com/sharedalbum/#${(albumToken(value) || 'B0DEMO').replace(/[^A-Za-z0-9]/g, '').slice(0, 14) || 'B0DEMO'}`;
+// What the screen is told about the album: never its link.
+async function albumSource() {
+  const { url, ...p } = sources.photos;
+  if (!p.set) return { ...p, ok: false, checked: null, error: '', count: 0, gen: '', progress: null, loading: false, due: false };
+  const a = albumInfo(await albumStore.head(albumKey(url)), true);
+  return { ...p, name: p.name || a.name, ok: a.ok, checked: a.updated, error: a.ok ? '' : a.error, count: a.count, gen: a.gen, progress: a.progress, loading: a.loading, due: a.due };
+}
+
+const state = async () => {
   const today = todayYmd();
   const v = verseOn(today);
   return {
     version: 'dev', today, tz: settings.general.place.tz,
     people: cfg.PEOPLE,
-    settings, sources, translations: Object.entries(TRANSLATIONS).map(([id, t]) => ({ id, ...t })),
+    settings, sources: { calendar: shown(sources.calendar), photos: shown(await albumSource()) }, translations: Object.entries(TRANSLATIONS).map(([id, t]) => ({ id, ...t })),
     events: sources.calendar.set ? eventsBetween(current.events, addDays(today, -1), addDays(today, 15)) : [],
     weather: weather(), note,
     countdowns: buildCountdowns(today, { birthdays: BIRTHDAYS, countdowns: settings.countdowns }),
     birthdays: BIRTHDAYS,
-    photos: sources.photos.set && !sources.photos.loading ? photos : [], flags,
+    flags,
     verse: { ...v, fav: verseFavs.includes(v.ref) },
   };
 };
@@ -209,7 +275,6 @@ const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const newCode = () => Array.from({ length: 6 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
 const samplePreview = (kind, value) => {
   if (kind === 'calendar') return { ok: true, ...previewCalendar(NEW_CAL), count: 38 };
-  if (kind === 'photos') return { ok: true, name: 'Kelly Christmas 2026', count: 64, thumbs: photos.slice(0, 3).map((p) => p.t) };
   const ref = String(value).trim();
   const text = builtInText(ref.replace(/-/g, '–'), settings.general.translation);
   return text ? { ok: true, ref, text, translation: TRANSLATIONS[settings.general.translation].abbr }
@@ -240,13 +305,13 @@ const pairStatus = (code) => {
 };
 // How long the pretend check takes, like iCloud listing a big album (CHECK_SECONDS=50 npm run app for the worst case).
 const CHECK_MS = { photos: (Number(process.env.CHECK_SECONDS) || 12) * 1000, calendar: 2500, verse: 600 };
-// How long album/load takes to fetch a newly linked album's photos.
-const ALBUM_MS = (Number(process.env.ALBUM_SECONDS) || 6) * 1000;
 // LOST_ANSWER=1: the first "Use this" saves the switch but its answer is lost (as a function timing out would),
 // to see the screen check the state before saying anything.
 let loseAnswer = !!process.env.LOST_ANSWER;
 // A source as it stands, to switch back to.
 const snapshot = (kind) => ({ ...sources[kind], previous: null, until: new Date(Date.now() + 7 * DAY).toISOString(), events: kind === 'calendar' ? current : null });
+// Only the name and the date of a saved source reach the screen.
+const shown = (src) => ({ ...src, previous: src.previous ? { name: src.previous.name, until: src.previous.until } : null });
 function restore(kind, back) {
   const { until, events, ...was } = back;
   const prev = sources[kind].set ? snapshot(kind) : null;
@@ -257,7 +322,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── server ─────────────────────────────────────────────────
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', mp3: 'audio/mpeg', png: 'image/png', jpg: 'image/jpeg', ico: 'image/x-icon' };
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const json = (d, status = 200) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(d)); };
   let body = '';
@@ -268,7 +333,7 @@ http.createServer(async (req, res) => {
     const p = url.pathname.slice(5);
     const POST = req.method === 'POST';
     if (p === 'version') return json({ version: 'dev' });
-    if (p === 'state' || p === 'refresh') return json(state());
+    if (p === 'state' || p === 'refresh') return json(await state());
     if (p === 'calendar') return json({ events: eventsBetween(current.events, url.searchParams.get('from'), url.searchParams.get('to')) });
     if (p === 'items' && !POST) return json({ items });
     if (p === 'lists') return json({ items, usuals: cfg.USUALS, name: settings.general.name });
@@ -282,7 +347,7 @@ http.createServer(async (req, res) => {
       const d = defaults();
       if (!(body.key in d)) return json({ error: 'unknown setting' }, 400);
       settings = { ...settings, [body.key]: Array.isArray(d[body.key]) ? body.value : { ...settings[body.key], ...body.value } };
-      return json(state());
+      return json(await state());
     }
     if (p === 'geocode') return json({ places: geocode(url.searchParams.get('q')) });
 
@@ -293,15 +358,24 @@ http.createServer(async (req, res) => {
     }
     if (p === 'pair/status') return json(pairStatus(url.searchParams.get('c')));
     if (p === 'album/load') {
-      const s = sources.photos;
-      if (!s.set || !s.due) return json({ changed: false });
-      await wait(ALBUM_MS);
-      Object.assign(s, { due: false, loading: false, ok: true, checked: new Date().toISOString() });
-      return json({ changed: true });
+      if (!sources.photos.set) return json({ changed: false });
+      if (body.retry) icloudDown = false;
+      return json(await albumStep(sources.photos.url, albumStore, { started: Date.now(), retry: !!body.retry }));
+    }
+    if (p === 'photos') {
+      if (!sources.photos.set) return json({ stale: true, gen: '' });
+      return json(await albumPage(sources.photos.url, albumStore, url.searchParams.get('gen') || '', url.searchParams.get('from')));
     }
     if (p === 'pair/check') {
       const x = pairs[String(body.code || '').toUpperCase()];
-      if (x?.value && !x.preview) {
+      if (x?.value && !x.preview && x.kind === 'photos') {
+        // The real check: it lists the album and keeps the list, as the server does.
+        const link = demoAlbum(x.value);
+        const saved = await albumStore.get(listKey(link));
+        try {
+          x.preview = { ok: true, ...previewAlbum(await loadAlbum(link, { preview: true, list: saved, onList: (list) => albumStore.set(listKey(link), list) })) };
+        } catch (err) { x.preview = { ok: false, error: err.message }; }
+      } else if (x?.value && !x.preview) {
         await wait(CHECK_MS[x.kind] || 0);
         x.preview = samplePreview(x.kind, x.value);
       }
@@ -330,23 +404,23 @@ http.createServer(async (req, res) => {
       if (s.code !== body.code) {
         const prev = s.set ? snapshot(x.kind) : s.previous;
         if (x.kind === 'calendar') current = NEW_CAL;
-        Object.assign(s, { set: true, name: x.preview.name, masked: maskLink(x.value), from: 'screen', code: body.code, previous: prev, checked: new Date().toISOString(), ok: true, error: '',
-          ...(x.kind === 'photos' ? { count: x.preview.count, loading: true, due: true } : {}) });
+        Object.assign(s, { set: true, name: x.preview.name, masked: maskLink(x.value), from: 'screen', code: body.code, previous: prev },
+          x.kind === 'photos' ? { url: demoAlbum(x.value) } : { checked: new Date().toISOString(), ok: true, error: '' });
       }
       if (loseAnswer) { loseAnswer = false; return json({ error: 'FUNCTION_INVOCATION_TIMEOUT' }, 504); }
-      return json(state());
+      return json(await state());
     }
     if (p === 'source/unlink') {
       const s = sources[body.kind];
       if (!s) return json({ error: 'bad kind' }, 400);
-      if (s.set) Object.assign(s, { set: false, from: 'none', name: '', masked: '', code: '', loading: false, due: false, count: 0, previous: snapshot(body.kind) });
-      return json(state());
+      if (s.set) Object.assign(s, { set: false, from: 'none', name: '', masked: '', code: '', previous: snapshot(body.kind) });
+      return json(await state());
     }
     if (p === 'source/undo') {
       const s = sources[body.kind];
       if (!s?.previous) return json({ error: 'Nothing to switch back to.' }, 400);
       restore(body.kind, s.previous);
-      return json(state());
+      return json(await state());
     }
 
     // Settings from a phone: the claimed code holds a session for 30 minutes.
@@ -390,7 +464,7 @@ http.createServer(async (req, res) => {
       return json(flags);
     }
     if (p === 'birthdays' && !POST) return json({ birthdays: BIRTHDAYS });
-    if (p === 'birthdays') { saveSampleBirthdays(body); return json(state()); }
+    if (p === 'birthdays') { saveSampleBirthdays(body); return json(await state()); }
     return json({ error: 'not found' }, 404);
   }
 
@@ -407,4 +481,7 @@ http.createServer(async (req, res) => {
     function F(){return arguments.length?new (Function.prototype.bind.apply(D,[null].concat([].slice.call(arguments))))():new D(D.now()+off)}
     F.prototype=D.prototype;F.now=function(){return D.now()+off};F.parse=D.parse;F.UTC=D.UTC;window.Date=F;})()</script>`);
   res.end(out);
-}).listen(PORT, '127.0.0.1', () => console.log(`Superscreen: http://localhost:${PORT}/?k=app  (on a phone: /m?k=app)`));
+});
+// The sample album is loaded before the first page is served, through the same steps.
+for (let r = { more: true }; r.more;) r = await albumStep(sources.photos.url, albumStore);
+server.listen(PORT, '127.0.0.1', () => console.log(`Superscreen: http://localhost:${PORT}/?k=app  (on a phone: /m?k=app)`));
