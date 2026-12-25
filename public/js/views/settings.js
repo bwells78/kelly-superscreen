@@ -14,7 +14,7 @@ const RELEASE = '2.0';
 
 const hm = (t) => hmFor(t, S.state.settings.general.clock === '24');
 const nPhotos = (n) => `${(+n || 0).toLocaleString('en-US')} ${+n === 1 ? 'photo' : 'photos'}`;
-const MAX_DATES = 6;
+const MAX_DATES = 5;
 
 // What each source is called, and how to get its link on an iPhone.
 const KIND = {
@@ -455,9 +455,10 @@ function screenPanel() {
 }
 
 function thisScreen() {
-  return `<div class="panel twin"><div class="ph"><span class="h3">This screen</span><span class="ph-end"><span class="t1 c3">Superscreen ${RELEASE} · Up to date</span><button class="btn btn--soft btn--xs ph-c" data-act="reload">Reload</button></span></div>
+  return `<div class="panel self"><div class="ph"><span class="h3">This screen</span></div>
     <a class="well cur" data-act="phone"><span class="cur-i">${icon('qr')}</span>
-      <div class="sub"><span class="w6">Change settings from a phone</span><span class="t1 c3 ell">Scan a code to open this page there</span></div>${icon('cr')}</a></div>`;
+      <div class="sub"><span class="w6">Change settings from a phone</span><span class="t1 c3 ell">Scan a code to open this page there</span></div>${icon('cr')}</a>
+    <div class="self-act"><span class="note">Superscreen ${RELEASE} · Up to date</span><button class="btn btn--sm" data-act="reload">${icon('refresh')}Reload</button></div></div>`;
 }
 
 // ── sheets ──────────────────────────────────────────────────────────────────

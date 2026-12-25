@@ -86,7 +86,11 @@
 .type input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--ink); }
 .type input::placeholder { color: var(--ink-3); }
 
-.twin { flex: none; height: 176px; }
+/* this screen: the title, the way in from a phone (80), then the version with Reload on a row of its own, at the
+   right like Link and Unlink. 24 + 32 + 16 + 80 + 16 + 48 + 24 = 240. The button is 48px to look at, 64px to touch. */
+.self { flex: none; height: 240px; }
+.self-act { display: flex; align-items: center; justify-content: space-between; margin-top: var(--sp-4); }
+.self-act .btn::after { content: ''; position: absolute; left: -8px; right: -8px; top: -8px; bottom: -8px; }
 .thumbs { display: flex; flex: none; }
 .thumbs img { width: 48px; height: 48px; border-radius: var(--r-thumb); object-fit: cover; box-shadow: 0 0 0 3px var(--inset); }
 .thumbs img + img { margin-left: -16px; }
@@ -97,7 +101,7 @@
 .look .seg { margin-top: var(--sp-2); }
 .look .seg > * .i { font-size: 22px; }
 .look .note, .dates .note { margin-top: var(--sp-3); }
-.dates { flex: none; height: 488px; }
+.dates { flex: none; height: 424px; }
 .dates .note { margin-top: var(--sp-2); height: 24px; }
 
 /* sheets opened from Settings */
