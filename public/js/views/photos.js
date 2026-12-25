@@ -1,5 +1,5 @@
 // Photos: the shared album by day, month or year; "On this day"; slideshow settings; and the full-screen viewer.
-import { S, statusHtml, save, sheet, toast, photoSrc, photoImg, fillPhotos, needPhotos, dropPhoto, onAddresses } from '../core.js';
+import { S, statusHtml, save, sheet, toast, photoSrc, photoImg, fillPhotos, needPhotos, dropPhoto, onAddresses, afterState } from '../core.js';
 import { icon } from '../icons.js';
 import { play, halt, decoded, EASE } from '../motion.js';
 import { pin, pinned, homePhoto } from '../slideshow.js';
@@ -14,7 +14,28 @@ let root;
 
 const fav = () => new Set(S.state.flags.fav);
 const hiddenSet = () => new Set(S.state.flags.hidden);
-const dayOf = (p) => wall(p.d).slice(0, 10);
+// A photo's day in the household's zone. Intl is slow on the frame and the library asks this of every photo, several
+// times a draw, so each photo keeps its answer for as long as the zone is the same.
+const days = new WeakMap();
+const dayOf = (p) => {
+  const tz = S.state.settings.general.place.tz || S.state.tz;
+  let d = days.get(p);
+  if (!d || d.tz !== tz) days.set(p, d = { tz, ymd: wall(p.d).slice(0, 10) });
+  return d.ymd;
+};
+// The days are worked out while the screen is idle after a state or the photos arrive, a few at a time, so the first
+// visit to Photos doesn't wait for them and a tap meanwhile isn't held up.
+const idle = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 8 }), 50));
+afterState(() => {
+  const list = S.state?.photos || [];
+  let i = 0;
+  const some = (deadline) => {
+    if (list !== S.state?.photos) return;
+    while (i < list.length && deadline.timeRemaining() > 2) for (const end = Math.min(i + 50, list.length); i < end;) dayOf(list[i++]);
+    if (i < list.length) idle(some);
+  };
+  idle(some);
+});
 const shown = () => {
   const h = hiddenSet(), f = fav();
   return S.state.photos.filter((p) => !h.has(p.id) && (P.filter === 'all' || f.has(p.id)));
@@ -33,19 +54,64 @@ function groupTitle(key) {
   return `${DOW[dowOf(key)]}, ${longDate(key)}${y === ymdParts(S.state.today).y ? '' : `, ${y}`}`;
 }
 
+// A big album is thousands of pictures, and putting them all in the page at once held the frame up for seconds
+// whenever the library was drawn. So it starts with a few screens of them and adds more as it is scrolled towards
+// the end (more()). L is the library being drawn: the photos in it, in groups, and how many of them are in the page.
+const FIRST = 192; // 24 rows: three and a half screens
+const STEP = 192;
+const L = { list: [], groups: [], upto: 0 };
+
+function groupsOf(list) {
+  const groups = [];
+  list.forEach((p, i) => {
+    const k = groupKey(p);
+    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, at: i, photos: [] });
+    groups[groups.length - 1].photos.push(p);
+  });
+  return groups;
+}
+
+// The library's pictures from..to (places in L.list): `rest` belongs in the last group already in the page, and
+// `html` is the groups that start after it, with their titles.
+function libraryHtml(from, to) {
+  const f = fav();
+  const thumb = (p) => `<a class="th" data-act="open" data-id="${esc(p.id)}">${photoImg(p, 't', 'loading="lazy" decoding="async"')}${f.has(p.id) ? `<span class="th-fav">${icon('heart', 'fill')}</span>` : ''}</a>`;
+  let rest = '', html = '';
+  for (const g of L.groups) {
+    if (g.at + g.photos.length <= from) continue;
+    if (g.at >= to) break;
+    const part = g.photos.slice(Math.max(0, from - g.at), to - g.at).map(thumb).join('');
+    if (g.at < from) rest = part;
+    else html += `<div class="ph" data-year="${g.key.slice(0, 4)}"><span class="h3">${groupTitle(g.key)}</span><span class="t2 c3 tn">${plural(g.photos.length, 'photo')}</span></div><div class="grp">${part}</div>`;
+  }
+  return { rest, html };
+}
+
+// Puts the library's pictures up to `to` in the page.
+function grow(to) {
+  const lib = root?.querySelector('.lib-scroll');
+  to = Math.min(to, L.list.length);
+  if (!lib || to <= L.upto) return;
+  const { rest, html } = libraryHtml(L.upto, to);
+  if (rest) lib.lastElementChild.insertAdjacentHTML('beforeend', rest);
+  lib.insertAdjacentHTML('beforeend', html);
+  L.upto = to;
+  if (!V.open) fillPhotos(lib);
+}
+
+// More pictures once fewer than two screens of them are left below the ones showing.
+function more() {
+  const lib = root?.querySelector('.lib-scroll');
+  if (lib && L.upto < L.list.length && lib.scrollTop + 3 * lib.clientHeight >= lib.scrollHeight) grow(L.upto + STEP);
+}
+
 function library() {
   const list = shown();
-  const f = fav();
-  const groups = [];
-  for (const p of list) {
-    const k = groupKey(p);
-    if (!groups.length || groups[groups.length - 1].key !== k) groups.push({ key: k, photos: [] });
-    groups[groups.length - 1].photos.push(p);
-  }
-  const html = groups.map((g) => `<div class="ph" data-year="${g.key.slice(0, 4)}"><span class="h3">${groupTitle(g.key)}</span><span class="t2 c3 tn">${plural(g.photos.length, 'photo')}</span></div><div class="grp">`
-    + g.photos.map((p) => `<a class="th" data-act="open" data-id="${esc(p.id)}">${photoImg(p, 't', 'loading="lazy" decoding="async"')}${f.has(p.id) ? `<span class="th-fav">${icon('heart', 'fill')}</span>` : ''}</a>`).join('')
-    + '</div>').join('');
-  const years = [...new Set(list.map((p) => dayOf(p).slice(0, 4)))];
+  L.list = list;
+  L.groups = groupsOf(list);
+  L.upto = Math.min(list.length, Math.max(FIRST, L.upto));
+  const { html } = libraryHtml(0, L.upto);
+  const years = [...new Set(L.groups.map((g) => g.key.slice(0, 4)))];
   const src = S.state.sources.photos;
   const empty = P.filter === 'fav' ? 'Tap Favorite on a photo to keep it here.'
     : src.set && src.loading ? 'The album’s photos are loading. They show up here by themselves; Settings shows how far it has got.'
@@ -127,7 +193,7 @@ function draw() {
   root.innerHTML = `${header()}<main class="body">${library()}<section class="stack">${memory()}${slideshowPanel()}${albumPanel()}</section></main>`;
   const lib = root.querySelector('.lib-scroll');
   lib.scrollTop = scroll;
-  lib.addEventListener('scroll', markYear, { passive: true });
+  lib.addEventListener('scroll', () => { more(); markYear(); }, { passive: true });
   markYear();
   // Not while the viewer covers the library (a slideshow can run for hours): closing it draws the library again.
   if (!V.open) fillPhotos(root);
@@ -415,7 +481,7 @@ export default {
   openViewer,
   render(el, { fresh }) {
     root = el;
-    if (fresh) { P.filter = 'all'; P.group = 'month'; }
+    if (fresh) { P.filter = 'all'; P.group = 'month'; L.upto = 0; }
     draw();
     if (fresh) root.querySelector('.lib-scroll').scrollTop = 0;
   },
@@ -428,9 +494,11 @@ export default {
   keepAwake: () => V.playing && V.open,
   async act(name, t) {
     if (name === 'filter') { P.filter = t.dataset.v; return draw(); }
-    if (name === 'group') { P.group = t.dataset.v; draw(); root.querySelector('.lib-scroll').scrollTop = 0; return markYear(); }
+    if (name === 'group') { P.group = t.dataset.v; L.upto = 0; draw(); root.querySelector('.lib-scroll').scrollTop = 0; return markYear(); }
     if (name === 'year') {
       const lib = root.querySelector('.lib-scroll');
+      const g = L.groups.find((x) => x.key.startsWith(t.dataset.y));
+      if (g) grow(g.at + FIRST);
       const h = lib.querySelector(`.ph[data-year="${t.dataset.y}"]`);
       if (h) lib.scrollTop = h.offsetTop - lib.offsetTop - 28;
       return markYear();
