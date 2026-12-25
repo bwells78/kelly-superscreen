@@ -11,7 +11,7 @@ It's a small web app with no build step: plain HTML, CSS and JavaScript on the f
 ## What it does
 
 - **Home:** the clock, today's weather and the next 12 hours, this week's events, the family's note, the verse of the day, a photo from the album (with arrows to step back and forward through it) and a few countdowns ("8 days: Mimi turns 70"). The whole screen takes its colours from that photo.
-- **Calendar:** month, week, day and agenda views of one family calendar, with Today, previous and next, and a jump to any month.
+- **Calendar:** month, week, day and agenda views of one family calendar, with Today, previous and next, and a jump to any month. Tap an event to see when it starts and ends, how long it lasts, how soon it is and the forecast for it, and to step through the rest of that day.
 - **Photos:** the shared album by day, month or year, favorites, "On this day", photos hidden from the frame, a full-screen viewer and a slideshow.
 - **Verses:** a verse for every day of the year in the King James Version (or the World English Bible or American Standard Version), favorites, and the family's own verses for birthdays and first days of school.
 - **Weather:** now, the next 24 hours with sunset and sunrise, sun and moon, wind, humidity, UV and rain, and ten days.

@@ -40,6 +40,12 @@ test('repeating events expand, declined ones are dropped', () => {
   assert.ok(!titles.some((t) => /Declined/.test(t)));
 });
 
+test('an event with no title, or only spaces for one, is called Busy', () => {
+  const event = (uid, summary) => ['BEGIN:VEVENT', `UID:${uid}`, 'DTSTAMP:20261201T000000Z', 'DTSTART:20261224T160000Z', 'DTEND:20261224T170000Z', ...summary, 'END:VEVENT'];
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', ...event('b1', []), ...event('b2', ['SUMMARY:   ']), ...event('b3', ['SUMMARY:']), 'END:VCALENDAR'].join('\r\n');
+  assert.deepEqual(parseFeed(ics, NOW).events.map((e) => e.title), ['Busy', 'Busy', 'Busy']);
+});
+
 test('all-day end dates are exclusive', () => {
   const { events } = parseFeed(ICS, NOW);
   const brk = events.find((e) => e.title === 'Winter break');

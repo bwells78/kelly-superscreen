@@ -39,7 +39,8 @@ let n = 0;
 const timed = (day, title, from, to) => {
   const [h, m] = [Math.floor(from), Math.round((from % 1) * 60)];
   const start = dayAt(day, h, m);
-  return { id: `sample-${n++}`, title, allDay: false, start: start.toISOString(), end: new Date(+start + (to - from) * 3600000).toISOString() };
+  // An event with no title is called Busy, as in lib/calendar.js.
+  return { id: `sample-${n++}`, title: title || 'Busy', allDay: false, start: start.toISOString(), end: new Date(+start + (to - from) * 3600000).toISOString() };
 };
 const allDay = (day, title, days = 1) => ({ id: `sample-${n++}`, title, allDay: true, start: ymdOf(dayAt(day)), end: ymdOf(dayAt(day + days)) });
 const EVENTS = [
@@ -68,6 +69,17 @@ const EVENTS = [
   timed(7, 'Lunch at The Varsity', 12, 13.5), allDay(8, 'Mimi’s 70th birthday'), timed(8, 'New Year’s Eve party', 20, 23.5),
   timed(9, 'Brunch at home', 10, 11.5), timed(10, 'Take down the tree', 11, 13),
   timed(13, 'School starts', 7.75, 8.25), timed(14, 'Basketball practice', 18, 19.5), timed(16, 'Piano lesson', 15, 16),
+  // ODD=1 npm run app adds the events that are hardest to draw: titles that are long, very long, one unbroken word
+  // or missing, an event that runs overnight, one with no length, and one alone on its day beyond the forecast.
+  ...(process.env.ODD ? [
+    timed(2, 'Neighborhood progressive dinner party', 18, 21),
+    timed(3, 'Katelyn and Ava’s winter piano recital and reception at Smyrna First United Methodist Church', 16, 17.5),
+    timed(3, 'Drop off the coats, canned goods and wrapped toys for the church Christmas drive, then pick up Mimi and Pop from the airport (Delta from Tampa, terminal south, door S2) and take them to lunch before the matinee', 14, 15),
+    timed(4, 'Trash and recycling go out', 7, 7),
+    timed(5, 'Sleepover at the Parkers’', 19, 33),
+    timed(7, 'Supercalifragilisticexpialidocious-and-then-some-more-letters-that-never-break-until-the-line-is-very-long-indeed', 9, 10),
+    timed(17, '', 9.5, 10.25),
+  ] : []),
 ].sort((a, b) => (a.start < b.start ? -1 : 1));
 const NEW_CAL = { name: 'Kelly Family', events: EVENTS };
 

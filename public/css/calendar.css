@@ -85,3 +85,32 @@
 .v-calendar .jump .ph-end b { width: 64px; text-align: center; }
 .v-calendar .jump-g { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-2); }
 .v-calendar .jump-g .chip { height: 48px; padding: 0; border-radius: var(--r-ctl); }
+
+/* Event details: a sheet, so it sits outside .v-calendar. Every row is a fixed height, which makes the sheet the
+   same size whatever the event: the two buttons along the bottom stay under the finger while stepping through a day.
+   The title sits on the bottom of its 72px row, so it's always the same distance above the line under it. (Only a
+   title too long for two lines at its smallest size makes its row, and the sheet, any taller.) */
+.evd-box { width: 880px; padding: var(--sp-8); }
+/* The day is a label here, so the event's title below it is the one heading. */
+.evd-box > .ph .h3 { font-weight: 500; color: var(--ink-3); }
+.evd-t { min-height: 72px; display: flex; align-items: flex-end; }
+.evd-t h2 { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.evd-t h2.two, .evd-t h2.four { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.evd-t h2.four { -webkit-line-clamp: 4; }
+.evd-s { margin-top: var(--sp-1); white-space: nowrap; }
+/* The figures: a label over a number, as in Coming up on Home, and the clock's small AM and PM. */
+.evd-f { margin-top: var(--sp-6); padding: var(--sp-5) 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; white-space: nowrap; }
+.evd-f > div { padding: 0 var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.evd-f > div + div { box-shadow: inset 1px 0 0 var(--line); }
+.evd-f b { font-weight: 600; }
+.evd-f small { font-size: var(--fs-1); line-height: 1; font-weight: 600; letter-spacing: .02em; color: var(--ink-3); margin-left: 5px; }
+.evd-f small.u { font-weight: 500; letter-spacing: 0; margin-left: 6px; }
+.evd-f .i { font-size: 32px; stroke-width: 1.6; vertical-align: -2px; margin-right: var(--sp-2); }
+.evd-f .lo { font-size: var(--fs-3); line-height: 1; font-weight: 500; letter-spacing: -.012em; color: var(--ink-3); margin-left: var(--sp-2); }
+/* The events on either side of this one that day. */
+.evd-nav { margin-top: var(--sp-6); display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--sp-5); }
+.evd-go { height: 72px; padding: 0 var(--sp-5) 0 var(--sp-3); border-radius: var(--r-ctl); background: var(--ctl); box-shadow: var(--ctl-shadow); display: flex; align-items: center; gap: var(--sp-3); min-width: 0; white-space: nowrap; }
+.evd-go.fwd { flex-direction: row-reverse; padding: 0 var(--sp-3) 0 var(--sp-5); text-align: right; }
+.evd-go .i { font-size: 26px; color: var(--ink-3); }
+.evd-go .sub { flex: 1; }
+.evd-go .eyebrow.ca { color: var(--accent-text); }
