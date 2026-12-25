@@ -1,5 +1,5 @@
 // Home on the phone: the day at a glance. Each card opens the view it belongs to.
-import { M, register } from './core.js';
+import { M, register, photoImg } from './core.js';
 import { dayOf, dayRows } from './days.js';
 import { icon, wxIcon } from '../icons.js';
 import { noteHtml } from '../note.js';
@@ -25,7 +25,7 @@ function photo() {
   }
   if (!p) return '';
   const d = p.d ? wall(p.d) : '';
-  return `<a class="tile m-photo" data-go="photos" data-arg="${esc(p.id)}"><img class="cover" src="${esc(p.u)}" alt="">${d && M.state.settings.slideshow.showDate ? `<span class="m-photo-cap">${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}</span>` : ''}</a>`;
+  return `<a class="tile m-photo" data-go="photos" data-arg="${esc(p.id)}">${photoImg(p, 'u', 'class="cover"')}${d && M.state.settings.slideshow.showDate ? `<span class="m-photo-cap">${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}</span>` : ''}</a>`;
 }
 
 function weather() {

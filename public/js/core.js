@@ -4,7 +4,7 @@ import { api, esc, wall, todayYmd, setLocale, clock, shortDate, DOW3, dowOf } fr
 import { icon, wxIcon } from './icons.js';
 import { sunTimes } from './astro.js';
 import { play, halt, playing, motionLevel, EASE } from './motion.js';
-import { paintBackdrop } from './backdrop.js';
+import { paintBackdrop, backdropSource } from './backdrop.js';
 import { photoList } from './photo-list.js';
 
 export const S = { state: null, view: 'home', arg: null, lastTouch: Date.now(), woke: 0 };
@@ -114,7 +114,8 @@ export function redraw() {
 }
 
 // Called when new state arrives. Doesn't redraw under someone typing.
-export function setState(st) {
+// local: the state is the one in hand with a change made to it here, not one the server has just sent.
+export function setState(st, { local = false } = {}) {
   // The album's photos don't come with the state (see photo-list.js): the list in hand is carried over, and fetched
   // again when the state names a set of photos we don't have.
   const fetched = album.sync(st.sources?.photos);
@@ -125,6 +126,7 @@ export function setState(st) {
   freshen();
   fetched.then(photosFetched);
   albumPhotos(st.sources?.photos);
+  if (!local) stateCame();
 }
 function freshen() {
   const typing = document.activeElement && root?.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -134,10 +136,34 @@ function freshen() {
 // ── the shared album's photos ───────────────────────────────────────────────
 const MIN = 60000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const album = photoList((path) => api(path, { timeout: 30000 }));
+const album = photoList((path, opts) => api(path, { timeout: 30000, ...opts }));
 let photosChanged = null;
 // app.js points the backdrop at Home's photo when the photos change.
 export const onPhotos = (fn) => { photosChanged = fn; };
+
+// A photo's image addresses last 20 minutes, so they are kept apart from the photo and asked for as they are needed
+// (the address book in photo-list.js). photoSrc() is a photo's address if one that still works is in hand, else '';
+// needPhotos() asks the server for the ones that are missing; photoImg() and fillPhotos() write a picture into a
+// page and give it its address when it comes into view. Asking reaches the database, so nothing asks on a timer of
+// its own: a view asks for what is on screen when someone opens it, and whatever shows photos by itself (Home, a
+// slideshow) asks for the next ones when a state arrives (afterState), which has just woken the database anyway.
+export const photoSrc = album.src;
+export const photoImg = album.img;
+export const fillPhotos = album.fill;
+export const dropPhoto = album.drop;
+const addressHooks = [];
+const stateHooks = [];
+export const onAddresses = (fn) => { addressHooks.push(fn); };
+export const afterState = (fn) => { stateHooks.push(fn); };
+export async function needPhotos(ids, opts) {
+  const came = await album.need(ids, opts);
+  if (came) for (const fn of addressHooks) fn();
+  return came;
+}
+function stateCame() {
+  for (const fn of stateHooks) fn();
+}
+backdropSource((p) => photoSrc(p.id, 't'));
 // Before the first view is drawn: wait (a few seconds at most) for the photos, so Home opens with its picture.
 export const preloadPhotos = (src) => Promise.race([album.sync(src), sleep(8000)]);
 
@@ -148,6 +174,7 @@ function photosFetched(what) {
   S.state.photos = album.photos();
   freshen();
   photosChanged?.();
+  stateCame();
 }
 
 // iCloud can take minutes over a big album, so its photos are loaded by calls of their own (album/load), never with
@@ -270,12 +297,12 @@ export function applyLook() {
 export async function save(key, value) {
   const cur = S.state.settings[key];
   S.state.settings[key] = Array.isArray(value) ? value : { ...cur, ...value };
-  setState(S.state);
+  setState(S.state, { local: true });
   try {
     setState(await api('settings', { body: { key, value } }));
   } catch (err) {
     S.state.settings[key] = cur;
-    setState(S.state);
+    setState(S.state, { local: true });
     toast('Couldn’t save that. Try again.');
   }
 }

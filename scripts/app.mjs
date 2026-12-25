@@ -16,7 +16,7 @@ import { verseFor, builtInText, TRANSLATIONS } from '../lib/verses.js';
 import { defaults } from '../lib/settings.js';
 import { checkValue, deviceName } from '../lib/pairing.js';
 import { albumToken, loadAlbum, previewAlbum } from '../lib/photos.js';
-import { albumKey, listKey, albumInfo, albumStep, albumPage } from '../lib/album.js';
+import { albumKey, listKey, albumInfo, albumStep, albumPage, albumUrls } from '../lib/album.js';
 import { cleanNote } from '../public/js/note.js';
 import * as cfg from '../lib/config.js';
 
@@ -187,6 +187,7 @@ const albumStore = {
   head: async (key) => copy(cache.get(key)),
   get: async (key) => copy(cache.get(key)),
   many: async (keys) => keys.filter((k) => cache.has(k)).map((key) => ({ key, data: copy(cache.get(key)) })),
+  items: async (key, ids) => { const list = cache.get(key); return list ? copy({ host: list.host, items: list.items.filter((p) => ids.includes(p.g)) }) : null; },
   set: async (key, data) => { cache.set(key, copy(data)); },
   drop: async (prefix, keep) => { for (const k of [...cache.keys()]) if (k.startsWith(prefix) && !k.startsWith(keep)) cache.delete(k); },
 };
@@ -198,6 +199,10 @@ const picOf = (p) => (p.pic ? { t: `/id/${p.pic}/300/300`, u: `/id/${p.pic}/1600
 const albumOf = (token) => (token === SAMPLE_TOKEN ? { name: 'Katelyn & Ava', photos } : { name: 'Kelly Christmas 2026', photos: newPhotos, slow: true });
 // iCloud takes about 16 ms for each photo whose address is asked for, and most of a minute to list a big album the
 // first time (CHECK_SECONDS). ALBUM_DOWN: it doesn't answer for a new album's addresses until Try again is tapped.
+// Its image addresses stop working after 20 minutes, and so do these: they point at /photo/… on this server, which
+// passes a live one on to picsum and answers a dead one with 401, as iCloud does (ALBUM_TTL=1 makes that a minute).
+const TTL = (Number(process.env.ALBUM_TTL) || 20) * 60000;
+const HERE = `localhost:${PORT}`;
 const listed = new Set();
 let icloudDown = !!process.env.ALBUM_DOWN;
 const realFetch = globalThis.fetch;
@@ -222,12 +227,13 @@ globalThis.fetch = async (url, options = {}) => {
   if (album.slow) await wait(req.photoGuids.length * 16);
   const byId = new Map(album.photos.map((p) => [p.id, p]));
   const items = {};
+  const expiry = Math.floor((Date.now() + TTL) / 1000);
   for (const g of req.photoGuids) {
+    if (!byId.has(g)) continue;
     const pic = picOf(byId.get(g));
-    items[`t-${g}`] = { url_location: 'picsum.photos', url_path: pic.t, url_expiry: new Date(Date.now() + 2 * 3600000).toISOString() };
-    items[`f-${g}`] = { url_location: 'picsum.photos', url_path: pic.u, url_expiry: new Date(Date.now() + 2 * 3600000).toISOString() };
+    for (const [sum, at] of [[`t-${g}`, pic.t], [`f-${g}`, pic.u]]) items[sum] = { url_location: HERE, url_path: `/photo${at}?e=${expiry}`, url_expiry: new Date(expiry * 1000).toISOString() };
   }
-  return answer({ items, locations: { 'picsum.photos': { scheme: 'https', hosts: ['picsum.photos'] } } });
+  return answer({ items, locations: { [HERE]: { scheme: 'http', hosts: [HERE] } } });
 };
 // Any album link stands for a pretend album here, so nothing is ever asked of the real iCloud.
 const demoAlbum = (value) => `https://www.icloud.com/sharedalbum/#${(albumToken(value) || 'B0DEMO').replace(/[^A-Za-z0-9]/g, '').slice(0, 14) || 'B0DEMO'}`;
@@ -328,7 +334,7 @@ const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 
 // the photo here, as it would on the frame.
 const ICLOUD_IMAGES = 'https://*.icloud-content.com';
 const HEADERS = JSON.parse(fs.readFileSync(path.join(PUBLIC, '..', 'vercel.json'), 'utf8')).headers.find((h) => h.source === '/(.*)').headers
-  .map((h) => ({ ...h, value: h.value.replace(ICLOUD_IMAGES, `${ICLOUD_IMAGES} https://picsum.photos https://*.picsum.photos`) }));
+  .map((h) => ({ ...h, value: h.value.replace(ICLOUD_IMAGES, `${ICLOUD_IMAGES} http://${HERE} https://picsum.photos https://*.picsum.photos`) }));
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -373,6 +379,10 @@ const server = http.createServer(async (req, res) => {
     if (p === 'photos') {
       if (!sources.photos.set) return json({ stale: true, gen: '' });
       return json(await albumPage(sources.photos.url, albumStore, url.searchParams.get('gen') || '', url.searchParams.get('from')));
+    }
+    if (p === 'photos/urls') {
+      if (!sources.photos.set) return json({ urls: {}, ttl: 0 });
+      try { return json(await albumUrls(sources.photos.url, albumStore, body.ids)); } catch (err) { return json({ error: err.message }, 502); }
     }
     if (p === 'pair/check') {
       const x = pairs[String(body.code || '').toUpperCase()];
@@ -474,6 +484,16 @@ const server = http.createServer(async (req, res) => {
     if (p === 'birthdays' && !POST) return json({ birthdays: BIRTHDAYS });
     if (p === 'birthdays') { saveSampleBirthdays(body); return json(await state()); }
     return json({ error: 'not found' }, 404);
+  }
+
+  // A sample photo's address, as the pretend iCloud gives it out: good until ?e=, then gone.
+  if (url.pathname.startsWith('/photo/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    if (Number(url.searchParams.get('e')) * 1000 < Date.now()) { res.statusCode = 401; return res.end(); }
+    res.statusCode = 302;
+    res.setHeader('Location', `https://picsum.photos${url.pathname.slice(6)}`);
+    return res.end();
   }
 
   const ROUTES = { '/': 'index.html', '/lists': 'lists.html', '/pair': 'pair.html', '/phone': 'phone.html', '/m': 'mobile.html' };

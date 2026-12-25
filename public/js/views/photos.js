@@ -1,5 +1,5 @@
 // Photos: the shared album by day, month or year; "On this day"; slideshow settings; and the full-screen viewer.
-import { S, statusHtml, save, sheet, toast } from '../core.js';
+import { S, statusHtml, save, sheet, toast, photoSrc, photoImg, fillPhotos, needPhotos, dropPhoto, onAddresses } from '../core.js';
 import { icon } from '../icons.js';
 import { play, halt, decoded, EASE } from '../motion.js';
 import { pin, pinned, homePhoto } from '../slideshow.js';
@@ -9,6 +9,7 @@ import { api, esc, wall, timeFull, MONTHS, ymdParts, DOW, dowOf, longDate, plura
 const P = { filter: 'all', group: 'month' };
 const STRIP = 9;
 const CALM_AFTER = 4000;
+const MIN = 60000;
 let root;
 
 const fav = () => new Set(S.state.flags.fav);
@@ -20,6 +21,7 @@ const shown = () => {
 };
 
 // ── library ─────────────────────────────────────────────────────────────────
+const MORE = 80;
 function groupKey(p) {
   const d = dayOf(p);
   return P.group === 'day' ? d : P.group === 'year' ? d.slice(0, 4) : d.slice(0, 7);
@@ -41,7 +43,7 @@ function library() {
     groups[groups.length - 1].photos.push(p);
   }
   const html = groups.map((g) => `<div class="ph" data-year="${g.key.slice(0, 4)}"><span class="h3">${groupTitle(g.key)}</span><span class="t2 c3 tn">${plural(g.photos.length, 'photo')}</span></div><div class="grp">`
-    + g.photos.map((p) => `<a class="th" data-act="open" data-id="${esc(p.id)}"><img src="${esc(p.t)}" alt="" loading="lazy" decoding="async">${f.has(p.id) ? `<span class="th-fav">${icon('heart', 'fill')}</span>` : ''}</a>`).join('')
+    + g.photos.map((p) => `<a class="th" data-act="open" data-id="${esc(p.id)}">${photoImg(p, 't', 'loading="lazy" decoding="async"')}${f.has(p.id) ? `<span class="th-fav">${icon('heart', 'fill')}</span>` : ''}</a>`).join('')
     + '</div>').join('');
   const years = [...new Set(list.map((p) => dayOf(p).slice(0, 4)))];
   const src = S.state.sources.photos;
@@ -49,7 +51,8 @@ function library() {
     : src.set && src.loading ? 'The album’s photos are loading. They show up here by themselves; Settings shows how far it has got.'
       : src.set && !src.ok ? 'Couldn’t load the album’s photos. Settings says why, and has Try again.'
         : 'No photos yet. Add some to the shared album and they show up here within the hour.';
-  return `<section class="panel lib"><div class="lib-scroll" data-scroll>${html || `<p class="lib-empty">${empty}</p>`}</div>
+  // The pictures get their addresses as they are scrolled into view, with the next ${MORE} after them (fillPhotos).
+  return `<section class="panel lib"><div class="lib-scroll" data-scroll data-more="${MORE}">${html || `<p class="lib-empty">${empty}</p>`}</div>
     <div class="years t2 tn">${years.slice(0, 18).map((y, i) => `<button${i ? '' : ' class="on"'} data-act="year" data-y="${y}">${y}</button>`).join('')}</div></section>`;
 }
 
@@ -73,14 +76,14 @@ function memory() {
   const m = onThisDay();
   if (m) {
     const n = ymdParts(S.state.today).y - m.year;
-    return `<a class="tile mem" data-act="play-memory"><img class="cover" src="${esc(m.photos[0].u)}" alt="">
+    return `<a class="tile mem" data-act="play-memory">${photoImg(m.photos[0], 'u', 'class="cover"')}
       <div class="mem-x"><div><span class="eyebrow">On this day</span><span class="t4 w6">${AGO[n] || `${n} years ago`}</span><span class="t2">${longDate(`${m.year}${S.state.today.slice(4)}`)}, ${m.year} · ${plural(m.photos.length, 'photo')}</span></div>
       <button class="btn">${icon('play', 'fill')}Play</button></div></a>`;
   }
   const latest = shown()[0];
   if (!latest) return '<div class="tile mem"></div>';
   const d = dayOf(latest);
-  return `<a class="tile mem" data-act="open" data-id="${esc(latest.id)}"><img class="cover" src="${esc(latest.u)}" alt="">
+  return `<a class="tile mem" data-act="open" data-id="${esc(latest.id)}">${photoImg(latest, 'u', 'class="cover"')}
     <div class="mem-x"><div><span class="eyebrow">Newest photo</span><span class="t4 w6">${longDate(d)}, ${d.slice(0, 4)}</span><span class="t2">${latest.by ? `Added by ${esc(latest.by)}` : ''}</span></div>
     <button class="btn" data-act="play">${icon('play', 'fill')}Play</button></div></a>`;
 }
@@ -126,6 +129,8 @@ function draw() {
   lib.scrollTop = scroll;
   lib.addEventListener('scroll', markYear, { passive: true });
   markYear();
+  // Not while the viewer covers the library (a slideshow can run for hours): closing it draws the library again.
+  if (!V.open) fillPhotos(root);
 }
 
 // The year beside the library follows the scroll position.
@@ -145,7 +150,11 @@ function markYear() {
 // #viewer holds a stage of photo layers (.v-pic) and the controls over it (.v-ui). It opens by fading in while the
 // stage grows from the thumbnail that was tapped, and closes back towards it. A change of photo fades the new
 // layer in over the old one once its picture is ready to paint.
-const V = { list: [], i: 0, playing: false, open: false, shown: null, size: null, origin: '50% 50%', timer: 0, calmTimer: 0 };
+//
+// A photo is put on the stage once there is an address to load it from (they last 20 minutes, see photo-list.js).
+// The addresses of the open photo and the ones around it are asked for together, and a slideshow asks for as many
+// as it will get through before they run out, so it reaches the server about as often as the state does.
+const V = { list: [], i: 0, playing: false, open: false, shown: null, size: null, origin: '50% 50%', timer: 0, calmTimer: 0, failed: new Set() };
 const vEl = () => document.getElementById('viewer');
 const OPEN = { fade: { duration: 0.2, ease: EASE.fade }, grow: { duration: 0.34, ease: EASE.out } };
 const CLOSE = { duration: 0.18, ease: EASE.in };
@@ -175,7 +184,10 @@ function controls(p) {
   const home = pinned()?.id === p.id;
   const d = dayOf(p);
   const a = Math.max(0, Math.min(V.i - 4, V.list.length - STRIP));
-  const strip = V.list.slice(a, a + STRIP).map((x, k) => `<img${a + k === V.i ? ' class="on"' : ''} src="${esc(x.t)}" alt="" data-act="v-go" data-i="${a + k}">`).join('');
+  const strip = V.list.slice(a, a + STRIP).map((x, k) => {
+    const t = photoSrc(x.id, 't');
+    return `<img${a + k === V.i ? ' class="on"' : ''}${t ? ` src="${esc(t)}"` : ''} alt="" data-act="v-go" data-i="${a + k}">`;
+  }).join('');
   return `<div class="v-top">
       <button class="v-btn" data-act="v-close">${icon('cl')}Photos</button>
       <button class="v-btn${f ? ' on' : ''}" data-act="v-fav">${icon('heart', 'fill')}Favorite</button>
@@ -228,15 +240,28 @@ function sized(p, img) {
 // other waits, unseen, until its picture can be painted, then fades in over the rest, which are then taken away.
 // One that's still waiting when the next is asked for is dropped, so quick taps can't pile layers up.
 function showPhoto(p, timing) {
+  // No address for it yet (vDraw has asked): what is on the stage stays until it comes.
+  const u = photoSrc(p.id, 'u');
+  if (!u) return;
   const stage = vEl().querySelector('.v-stage');
   V.shown = p.id;
   for (const w of stage.querySelectorAll('.v-pic.wait')) w.remove();
   const first = !stage.firstElementChild;
   const pic = document.createElement('div');
   pic.className = `v-pic${first ? '' : ' wait'}`;
-  pic.innerHTML = `<div class="v-bg" style="background-image:url('${esc(p.t)}')"></div><img src="${esc(p.u)}" alt="">`;
+  pic.innerHTML = `<div class="v-bg" style="background-image:url('${esc(photoSrc(p.id, 't'))}')"></div><img src="${esc(u)}" alt="">`;
   stage.append(pic);
   const img = pic.lastElementChild;
+  // The picture didn't load: its address is dropped and the photo is tried once more with a new one.
+  img.addEventListener('error', () => {
+    dropPhoto(p.id);
+    if (!pic.isConnected) return;
+    pic.remove();
+    if (V.shown === p.id) V.shown = null;
+    if (V.failed.has(p.id)) return;
+    V.failed.add(p.id);
+    if (V.open && V.list[V.i]?.id === p.id) vDraw({ auto: true });
+  });
   if (first) {
     if (img.complete) return sized(p, img);
     img.style.opacity = 0;
@@ -268,8 +293,24 @@ function vDraw({ auto = false } = {}) {
   if (!auto) calmLater();
   // The next photo loads ahead so the change is instant.
   const next = V.list[(V.i + 1) % V.list.length];
-  if (next) new Image().src = next.u;
+  const ahead = next && photoSrc(next.id, 'u');
+  if (ahead) new Image().src = ahead;
+  wantNear();
 }
+
+// Asks for addresses when the open photo or one of the next three has none: for the four before it (the strip) and
+// the ones after, as many as a slideshow gets through in 17 minutes (100 at most), or a few when it isn't playing.
+function wantNear() {
+  const n = V.list.length;
+  const at = (k) => V.list[((V.i + k) % n + n) % n];
+  if ([0, 1, 2, 3].every((k) => photoSrc(at(k).id, 'u'))) return;
+  const every = S.state.settings.slideshow.interval * 1000;
+  const span = V.playing ? Math.min(100, Math.ceil(17 * MIN / every) + 2) : 6;
+  const ids = [];
+  for (let k = -4; k < Math.min(span, n); k++) ids.push(at(k).id);
+  needPhotos(ids, { ahead: V.playing ? Math.min(10 * MIN, 2 * every) : 0 });
+}
+onAddresses(() => { if (V.open) vDraw({ auto: true }); });
 
 function calmLater() {
   const el = vEl();
@@ -296,6 +337,7 @@ function openViewer(id, { list, play: start = false, from } = {}) {
   el.innerHTML = '<div class="v-stage"></div><div class="v-ui"></div>';
   V.open = true;
   V.shown = null;
+  V.failed = new Set();
   V.origin = originOf(from);
   vDraw();
   schedule();
@@ -353,7 +395,7 @@ function hiddenSheet() {
   const body = () => {
     const now = S.state.photos.filter((p) => S.state.flags.hidden.includes(p.id));
     return now.length
-      ? `<p class="c2">These never show on the frame. Tap one to show it again.</p><div class="sheet-chips">${now.map((p) => `<button class="sheet-th" data-sheet="unhide" data-id="${esc(p.id)}"><img src="${esc(p.t)}" alt=""></button>`).join('')}</div>`
+      ? `<p class="c2">These never show on the frame. Tap one to show it again.</p><div class="sheet-chips">${now.map((p) => `<button class="sheet-th" data-sheet="unhide" data-id="${esc(p.id)}">${photoImg(p, 't')}</button>`).join('')}</div>`
       : '<p class="c2">Nothing is hidden. Tap Hide on a photo to keep it off the frame.</p>';
   };
   const box = sheet('Hidden from the frame', `<div id="hid">${body()}</div>`, {
@@ -362,9 +404,11 @@ function hiddenSheet() {
       if (name !== 'unhide') return;
       await flag(t.dataset.id, 'hidden', false);
       box.querySelector('#hid').innerHTML = body();
+      fillPhotos(box);
     },
     onClose: () => { if (S.view === 'photos') draw(); },
   });
+  fillPhotos(box);
 }
 
 export default {

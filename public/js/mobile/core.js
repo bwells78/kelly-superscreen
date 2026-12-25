@@ -42,6 +42,7 @@ export function draw() {
   app().innerHTML = v.html();
   tabs();
   v.mounted?.(app());
+  fillPhotos(app());
 }
 
 // ── moving between views ────────────────────────────────────────────────────
@@ -71,7 +72,12 @@ function route() {
 // ── the household's data ────────────────────────────────────────────────────
 // The album's photos don't come with the state (see photo-list.js): the list in hand is carried over, and fetched
 // again, once, when the state names a set of photos this phone doesn't have.
-const album = photoList((path) => call(path));
+// Their image addresses last 20 minutes, so they are asked for as pictures come into view (photoImg and fillPhotos;
+// see photo-list.js), never on a timer.
+const album = photoList((path, opts) => call(path, opts));
+export const photoImg = album.img;
+export const fillPhotos = album.fill;
+export const needPhotos = album.need;
 export function setState(st) {
   const fetched = album.sync(st.sources?.photos);
   st.photos = album.photos();

@@ -4,7 +4,7 @@ import { sql, cacheGet, cacheSet, cachedWithMeta, ensureSchema } from '../lib/db
 import { loadCalendar, eventsBetween, previewCalendar, todayInTz } from '../lib/calendar.js';
 import { loadWeather } from '../lib/weather.js';
 import { loadAlbum, previewAlbum, isLegacyAlbum } from '../lib/photos.js';
-import { albumKey, listKey, albumInfo, albumStep, albumPage, albumRefresh } from '../lib/album.js';
+import { albumKey, listKey, albumInfo, albumStep, albumPage, albumUrls, albumRefresh } from '../lib/album.js';
 import { saveBirthdays, allBirthdays, deleteBirthday } from '../lib/birthdays.js';
 import { buildCountdowns } from '../lib/countdowns.js';
 import { listItems, addItem, toggleItem, deleteItem, clearChecked, useTodoist } from '../lib/lists.js';
@@ -48,6 +48,11 @@ const albumStore = {
   head: async (key) => (await sql`SELECT data - 'photos' AS data FROM frame_cache WHERE key = ${key}`)[0]?.data ?? null,
   get: async (key) => (await sql`SELECT data FROM frame_cache WHERE key = ${key}`)[0]?.data ?? null,
   many: (keys) => sql`SELECT key, data FROM frame_cache WHERE key = ANY(${keys})`,
+  // A few photos out of an album's list, picked out by the database: { host, items } (the whole list is half a megabyte).
+  items: async (key, ids) => (await sql`
+    SELECT data->>'host' AS host,
+           COALESCE((SELECT jsonb_agg(i) FROM jsonb_array_elements(data->'items') AS i WHERE i->>'g' = ANY(${ids})), '[]'::jsonb) AS items
+    FROM frame_cache WHERE key = ${key}`)[0] ?? null,
   set: cacheSet,
   drop: (prefix, keep) => sql`DELETE FROM frame_cache WHERE key LIKE ${`${prefix}%`} AND key NOT LIKE ${`${keep}%`}`,
 };
@@ -74,7 +79,8 @@ async function checkAlbum(url, deadline) {
 
 // The state only reads what is known about the album (lib/album.js): iCloud can take minutes over a big one, so
 // its photos are loaded by calls of their own (album/load), which the screen makes when this says the album is due,
-// and fetched by the screen with photos?gen=… when the generation in use changes.
+// and fetched by the screen with photos?gen=… when the generation in use changes. Their image addresses are short
+// lived, and the screen asks for those it needs with photos/urls.
 async function albumData(stored) {
   const url = sourceUrl(stored, 'photos');
   if (!url) return { ...EMPTY, gen: '', count: 0 };
@@ -367,6 +373,20 @@ export default {
         const u = sourceUrl(stored, 'photos');
         if (!u) return json({ stale: true, gen: '' });
         return json(await albumPage(u, albumStore, url.searchParams.get('gen') || '', url.searchParams.get('from')));
+      }
+      // Image addresses for the photos the screen is about to show. iCloud's stop working after 20 minutes, so the
+      // screen asks for a few at a time, when it needs them (the address book in public/js/photo-list.js).
+      if (path === 'photos/urls' && POST) {
+        const { ids } = await body(request);
+        const { stored } = await loadSettings();
+        const u = sourceUrl(stored, 'photos');
+        if (!u) return json({ urls: {}, ttl: 0 });
+        try {
+          return json(await albumUrls(u, albumStore, ids));
+        } catch (err) {
+          console.error(`album addresses: ${err.message}`);
+          return json({ error: err.message }, 502);
+        }
       }
       if (path === 'source/unlink' && POST) {
         const { kind } = await body(request);

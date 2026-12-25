@@ -41,6 +41,10 @@ let image = null, imageOf = ''; // the loaded thumbnail, and which photo it belo
 let tint = null, tinted = false; // that photo's colour (null: it has none), and whether its colours could be read
 let shown = ''; // what the backdrop holds: photo and mode
 let turn = 0;
+// A photo's thumbnail address, if one that still works is in hand (core.js passes its address book's lookup in:
+// iCloud's addresses last 20 minutes, so a photo doesn't carry its own).
+let addressOf = (p) => p.t || p.u || '';
+export const backdropSource = (fn) => { addressOf = fn; };
 
 const rgba = ([r, g, b], a) => `rgba(${r}, ${g}, ${b}, ${a})`;
 
@@ -189,7 +193,10 @@ export async function paintBackdrop() {
   if (want === shown) return;
   if (imageOf !== photo.id) {
     const id = photo.id;
-    const got = await load(photo.t || photo.u);
+    // No address for it yet, or the picture wouldn't load: what is showing stays, and whoever gets the address
+    // calls again.
+    const url = addressOf(photo);
+    const got = url ? await load(url) : null;
     if (mine !== turn || !got) return;
     image = got.img;
     imageOf = id;

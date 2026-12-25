@@ -1,11 +1,11 @@
 // Home: clock and weather, the photo, today's verse, what's coming up, this week, the household note and the next
 // 12 hours.
-import { S, save, toast } from '../core.js';
+import { S, save, toast, photoSrc, dropPhoto, onAddresses } from '../core.js';
 import { icon, wxIcon } from '../icons.js';
 import { play, decoded, overlay, motionLevel, EASE } from '../motion.js';
 import { noteHtml } from '../note.js';
 import { openNotepad, closeNotepad, notepadRedrawn } from '../notepad.js';
-import { homePhoto, nextSwitchIn, canStep, stepPhoto } from '../slideshow.js';
+import { homePhoto, nextSwitchIn, canStep, stepPhoto, framePhotos, photoHeld, keepHomePhotos } from '../slideshow.js';
 import { backdropPhoto } from '../backdrop.js';
 import { holidayOn } from '../holidays.js';
 import photos from './photos.js';
@@ -14,9 +14,15 @@ import {
   DOW, DOW3, MONTHS, MON3, ymdParts, eventsOn, evStart, evEnd, minutesBetween, curve, wallMs,
 } from '../util.js';
 
+const MIN = 60000;
 let root;
 let photoTimer = null;
-let photoHtml = '';
+// The picture on Home: { p, img }, the photo and the <img> it loaded into. That one <img> is carried from each
+// drawing of Home to the next for as long as the photo is up, because the address it was loaded from stops working
+// after 20 minutes (see photo-list.js): a new <img> made from that address later would be a blank.
+let up = null;
+let want = ''; // the photo that is up, or the one on its way in
+let askedAt = 0;
 
 // The household name with a small, raised "The": "The Kellys".
 export function wordmark(name) {
@@ -46,15 +52,29 @@ const timeFull = (w) => { const c = clock(w); return c.ap ? `${c.t} ${c.ap}` : c
 // The photo tile is in two parts: the picture with its date, which changes with the photo, and the buttons over its
 // corner (back and on through the rotation, and open), which stay as they are so a finger is never on a button that
 // is being replaced.
-function photoPic() {
-  const p = homePhoto();
-  if (!p) {
-    const src = S.state.sources.photos;
-    const say = src.set && src.loading ? 'Loading photos from your shared album' : src.set && !src.ok ? 'Couldn’t load the photos. Settings says why.' : 'Photos from your shared album show here';
-    return `<span class="photo-none">${icon('image')}<span class="t2 w5">${say}</span></span>`;
-  }
-  const when = p.d && S.state.settings.slideshow.showDate ? (() => { const d = wall(p.d); return `${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`; })() : '';
-  return `<img class="cover" src="${esc(p.u)}" alt="" style="object-position:50% 42%">${when ? `<span class="photo-cap">${when}</span>` : ''}`;
+function photoNone() {
+  const src = S.state.sources.photos;
+  const say = src.set && src.loading ? 'Loading photos from your shared album' : src.set && !src.ok ? 'Couldn’t load the photos. Settings says why.' : 'Photos from your shared album show here';
+  return `<span class="photo-none">${icon('image')}<span class="t2 w5">${say}</span></span>`;
+}
+// Until the first picture has loaded.
+const photoWait = () => `<span class="photo-none">${icon('image')}</span>`;
+function photoCap(p) {
+  if (!p.d || !S.state.settings.slideshow.showDate) return '';
+  const d = wall(p.d);
+  return `<span class="photo-cap">${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}</span>`;
+}
+function coverImg(src) {
+  const img = new Image();
+  img.className = 'cover';
+  img.alt = '';
+  img.style.objectPosition = '50% 42%';
+  img.src = src;
+  return img;
+}
+function setPic(box, p, img) {
+  box.innerHTML = photoCap(p);
+  box.prepend(img);
 }
 function photoTools() {
   if (!homePhoto()) return '';
@@ -246,39 +266,97 @@ function fitVerse(el) {
 // Taps on the arrows can ask for photos faster than they fade. A box that is already showing is left to finish,
 // and the next one fades in on top of it, so the picture never jumps back to an earlier photo; a box whose photo
 // hasn't loaded yet has shown nothing, and is dropped for the newer one. The last photo asked for always ends on top.
+//
+// A photo only ever takes the place of the one showing once its picture has loaded. One with no address that works
+// (they last 20 minutes), or whose picture fails, changes nothing: the photo that is up stays up until it can.
 const PHOTO = { duration: 0.4, ease: EASE.fade };
 
-function nextPhoto() {
-  const tile = root.querySelector('.body .photo');
-  const pic = photoPic();
-  if (!tile || pic === photoHtml) return;
-  photoHtml = pic;
-  for (const fx of root.querySelectorAll('.fx-fade.wait')) fx.remove();
-  if (motionLevel() === 'off') {
-    for (const fx of root.querySelectorAll('.fx-fade')) fx.remove();
-    tile.querySelector('.photo-pic').innerHTML = pic;
-    backdropPhoto(homePhoto());
+// 'ok' once the picture can be painted, 'bad' if it can't be loaded, 'slow' if it is still on its way after `ms`
+// (it is shown as it arrives, as any picture on a slow connection is).
+const ready = (img, ms = 4000) => Promise.race([
+  img.decode().then(() => 'ok', () => (img.complete && !img.naturalWidth ? 'bad' : 'slow')),
+  new Promise((r) => { setTimeout(() => r('slow'), ms); }),
+]);
+
+// Asking for addresses reaches the database. A tap asks at once. Otherwise Home asks by itself only while it has no
+// picture at all (once a minute at most, as the screen does for a state it couldn't get), or while someone is at the
+// screen, so a screen woken in quiet hours gets its photos going again (once in five minutes at most). The rest of
+// the time the addresses come with each state (slideshow.js).
+function askFor(tap) {
+  const here = Date.now() - S.lastTouch < 2 * MIN;
+  if (!tap && ((up && !here) || Date.now() - askedAt < (up ? 5 : 1) * MIN)) return;
+  askedAt = Date.now();
+  keepHomePhotos({ now: true });
+}
+
+// The boxes that have faded in, up to and including `last` (each has been covered since the one above it finished).
+function clearBoxes(last) {
+  for (const box of root.querySelectorAll('.fx-fade')) {
+    box.remove();
+    if (box === last) break;
+  }
+}
+
+function nextPhoto({ tap = false } = {}) {
+  const tile = root?.querySelector('.body .photo');
+  const p = homePhoto();
+  if (!tile || !p) return;
+  if (p.id === want) {
+    if (photoHeld()) askFor(tap);
     return;
   }
-  const fx = overlay(root, tile, 'fx-fade wait');
-  fx.innerHTML = photoTile(pic);
-  const img = fx.querySelector('img');
-  (img ? decoded(img) : Promise.resolve()).then(() => {
-    if (!fx.isConnected) return;
+  const src = photoSrc(p.id, 'u');
+  if (!src) return askFor(tap);
+  want = p.id;
+  const view = root;
+  const still = () => root === view && view.isConnected && want === p.id;
+  for (const fx of view.querySelectorAll('.fx-fade.wait')) fx.remove();
+  const img = coverImg(src);
+  const failed = () => {
+    dropPhoto(p.id);
+    if (up?.img === img) up = null;
+    if (want === p.id) want = up ? up.p.id : '';
+  };
+  img.addEventListener('error', failed);
+  const off = motionLevel() === 'off';
+  const fx = off ? null : overlay(view, tile, 'fx-fade wait');
+  if (fx) {
+    fx.innerHTML = photoTile('');
+    setPic(fx.querySelector('.photo-pic'), p, img);
+  }
+  ready(img).then((how) => {
+    if (how === 'bad') {
+      fx?.remove();
+      failed();
+      if (root === view) askFor(false);
+      return;
+    }
+    if (!still() || (fx && !fx.isConnected)) return;
+    backdropPhoto(p);
+    if (off) {
+      clearBoxes();
+      setPic(tile.querySelector('.photo-pic'), p, img);
+      up = { p, img };
+      return;
+    }
     fx.classList.remove('wait');
-    backdropPhoto(homePhoto());
     play(fx, { opacity: [0, 1] }, PHOTO).then(async (done) => {
       if (!done || !fx.isConnected) return;
-      const under = root.querySelector('.body .photo .photo-pic');
-      under.innerHTML = pic;
-      if (under.firstElementChild?.tagName === 'IMG') await decoded(under.firstElementChild, 500);
-      setTimeout(() => {
-        // This box and any still under it (each has been covered since this one finished).
-        for (const box of root.querySelectorAll('.fx-fade')) {
-          box.remove();
-          if (box === fx) break;
-        }
-      }, 50);
+      // The tile underneath gets a picture of its own from the same address (the browser has it by now). If that
+      // one isn't there in time, the one that faded in is moved down instead.
+      const under = view.querySelector('.body .photo .photo-pic');
+      const twin = coverImg(src);
+      setPic(under, p, twin);
+      await decoded(twin, 500);
+      if (!fx.isConnected) return;
+      if (twin.complete && twin.naturalWidth) {
+        up = { p, img: twin };
+        setTimeout(() => clearBoxes(fx), 50);
+      } else {
+        setPic(under, p, img);
+        up = { p, img };
+        clearBoxes(fx);
+      }
     });
   });
 }
@@ -295,11 +373,14 @@ function schedulePhoto() {
 export default {
   render(el) {
     root = el;
-    photoHtml = photoPic();
-    backdropPhoto(homePhoto());
+    const p = homePhoto();
+    // The picture that is up goes straight back in; a photo whose turn has come since then fades in over it.
+    if (up && !(p && framePhotos().some((x) => x.id === up.p.id))) up = null;
+    want = up ? up.p.id : '';
+    backdropPhoto(up ? up.p : p);
     el.innerHTML = `<header class="hdr">${header()}</header>
       <main class="body">
-        <section class="stack">${photoTile(photoHtml)}${verse()}${comingUp()}</section>
+        <section class="stack">${photoTile(!p ? photoNone() : up ? '' : photoWait())}${verse()}${comingUp()}</section>
         <section class="panel wk"></section>
         <section class="stack"><div class="panel notes np-face" data-act="edit-note">${notes()}</div><a class="panel hrs" data-go="weather">${nextHours()}</a></section>
       </main>`;
@@ -307,6 +388,8 @@ export default {
     fitVerse(el);
     fitNote(el.querySelector('.notes'));
     notepadRedrawn();
+    if (up) setPic(el.querySelector('.body .photo .photo-pic'), up.p, up.img);
+    nextPhoto();
     schedulePhoto();
   },
   tick(el) {
@@ -334,8 +417,15 @@ export default {
       if (p) photos.openViewer(p.id, { from: t.closest('.photo') });
     } else if (name === 'step-photo') {
       stepPhoto(+t.dataset.by);
-      nextPhoto();
+      nextPhoto({ tap: true });
       schedulePhoto();
     }
   },
 };
+
+// Addresses that were asked for have come: the photo that was waiting for one can load.
+onAddresses(() => {
+  if (S.view !== 'home' || !root?.isConnected) return;
+  nextPhoto();
+  schedulePhoto();
+});

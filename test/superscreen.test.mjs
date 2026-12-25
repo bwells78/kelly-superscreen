@@ -8,7 +8,8 @@ import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdown
 import { holidayOn, upcomingHolidays } from '../public/js/holidays.js';
 import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
 import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams, loadAlbum, legacyList, legacyPhotos, relistAlbum, sameList, isLegacyAlbum, ICLOUD_BUDGET, URL_BATCH } from '../lib/photos.js';
-import { albumStep, albumInfo, albumPage, albumRefresh, albumKey, listKey, PART, PAGE, MAX_FAILS } from '../lib/album.js';
+import { albumStep, albumInfo, albumPage, albumUrls, albumRefresh, albumKey, listKey, PART, PAGE, MAX_FAILS, URLS_MAX } from '../lib/album.js';
+import { photoList } from '../public/js/photo-list.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
 import { keyFrom } from '../public/shared.js';
@@ -90,8 +91,8 @@ function fakeStream(n, { name = 'Big album' } = {}) {
   return { streamName: name, streamCtag: 'c1', photos };
 }
 // hang: true (every call), or 'webstream' or 'webasseturls' (only those) never answers. refuse(req) can answer a
-// request for image addresses with an HTTP status instead.
-function fakeICloud({ photos = 1200, hang = false, refuse = null } = {}) {
+// request for image addresses with an HTTP status instead. The addresses it gives last 20 minutes, as iCloud's do.
+function fakeICloud({ photos = 1200, hang = false, refuse = null, ttl = 20 * 60000 } = {}) {
   const calls = [];
   const fetch = async (url, { body, signal }) => {
     const path = url.split('/').pop();
@@ -109,7 +110,8 @@ function fakeICloud({ photos = 1200, hang = false, refuse = null } = {}) {
     const items = {};
     for (const g of req.photoGuids) {
       const i = g.slice(1);
-      for (const c of [`t${i}`, `f${i}`]) items[c] = { url_location: 'cvws.icloud-content.com', url_path: `/${c}.jpg`, url_expiry: '2026-12-25T01:00:00Z' };
+      if (!(Number(i) < photos)) continue; // not in the album
+      for (const c of [`t${i}`, `f${i}`]) items[c] = { url_location: 'cvws.icloud-content.com', url_path: `/${c}.jpg`, url_expiry: new Date(Date.now() + ttl).toISOString() };
     }
     return reply({ items, locations: { 'cvws.icloud-content.com': { scheme: 'https', hosts: ['cvws.icloud-content.com'] } } });
   };
@@ -204,6 +206,7 @@ function memoryStore() {
     head: async (key) => { const v = copy(rows.get(key)); if (v) delete v.photos; return v; },
     get: async (key) => copy(rows.get(key)),
     many: async (keys) => keys.filter((k) => rows.has(k)).map((key) => ({ key, data: copy(rows.get(key)) })),
+    items: async (key, ids) => { const l = rows.get(key); return l ? copy({ host: l.host, items: l.items.filter((p) => ids.includes(p.g)) }) : null; },
     set: async (key, data) => { rows.set(key, copy(data)); },
     drop: async (prefix, keep) => { for (const k of [...rows.keys()]) if (k.startsWith(prefix) && !k.startsWith(keep)) rows.delete(k); },
   };
@@ -366,14 +369,136 @@ test('a refresh builds beside the photos in use and swaps when complete; a slow 
   assert.equal((await albumPage(FAKE_ALBUM, store, gen1, 0)).stale, true);
   assert.equal([...store.rows.keys()].filter((k) => k.startsWith('albumpart:')).length, 2, 'the old parts are gone');
 
-  // Addresses near their expiry are due; "refresh" marks them due too. A second caller waits for the first.
-  const m = await store.get(key);
-  assert.equal(albumInfo({ ...m, live: { ...m.live, at: Date.now() - 30 * 60000, expires: Date.now() + 10 * 60000 } }, true).due, true);
-  assert.equal(albumInfo({ ...m, live: { ...m.live, at: Date.now() - 30 * 60000, expires: Date.now() + 90 * 60000 } }, true).due, false);
+  // "Refresh" marks the photos due. A second caller waits for the first.
   await albumRefresh(FAKE_ALBUM, store);
   assert.equal(albumInfo(await store.head(key), true).due, true);
   await store.set(key, { ...(await store.get(key)), lease: Date.now() + 30000 });
   assert.deepEqual(await withFetch(grown, () => albumStep(FAKE_ALBUM, store)), { more: true, busy: true });
+});
+
+// iCloud's image addresses stop working 20 minutes after they are asked for. While the album was loaded again to
+// get new ones (it takes a minute of iCloud for 3,736 photos, and the screen only asked every 15 minutes, hourly at
+// night), the addresses the screen held were dead most of the time: Settings said Connected and every picture was
+// blank. Now the album is loaded once, and the screen asks for the addresses of the photos it is about to show.
+test('image addresses last 20 minutes: the album isn’t loaded again for them, and the screen asks for the few it needs', async () => {
+  const N = 1200;
+  const MINUTE = 60000;
+  const store = memoryStore();
+  const key = albumKey(FAKE_ALBUM);
+  await store.set(listKey(FAKE_ALBUM), legacyList(fakeStream(N), 'p99-sharedstreams.icloud.com'));
+  await loadUntilDone(FAKE_ALBUM, store, fakeICloud({ photos: N }));
+  const { gen } = albumInfo(await store.head(key), true);
+
+  // Just loaded: the photos go out with their first addresses, and how long those have left.
+  const fresh = await albumPage(FAKE_ALBUM, store, gen, 0);
+  assert.ok(fresh.ttl > 19 * MINUTE && fresh.ttl <= 20 * MINUTE);
+  assert.equal(fresh.photos[0].u, 'https://cvws.icloud-content.com/f1199.jpg');
+
+  // Half an hour later the addresses are dead. The album is not due (it was, and loading it again took a minute
+  // that left the screen blank), and the photos go out without addresses: a sixth of the size.
+  const later = async (ms) => { const m = await store.get(key); m.live.at -= ms; m.live.expires -= ms; m.list.at -= ms; m.list.tried -= ms; await store.set(key, m); };
+  await later(30 * MINUTE);
+  assert.equal(albumInfo(await store.head(key), true).due, false);
+  const idle = fakeICloud({ photos: N });
+  assert.deepEqual(await withFetch(idle, () => albumStep(FAKE_ALBUM, store)), { changed: false });
+  assert.equal(idle.calls.length, 0);
+  const aged = await albumPage(FAKE_ALBUM, store, gen, 0);
+  assert.equal(aged.ttl, undefined);
+  assert.equal(aged.photos.length, N);
+  assert.deepEqual(Object.keys(aged.photos[0]).sort(), ['by', 'd', 'h', 'id', 'w']);
+  assert.ok(JSON.stringify(aged).length < JSON.stringify(fresh).length / 2);
+  // An album with no list to look photos up in (CloudKit) can only be loaded again whole, so it still is.
+  const m = await store.get(key);
+  assert.equal(albumInfo({ ...m, live: { ...m.live, expires: Date.now() + 10 * MINUTE } }, false).due, true);
+  assert.equal(albumInfo({ ...m, live: { ...m.live, expires: Date.now() + 90 * MINUTE } }, false).due, false);
+
+  // The screen asks for the photos it is about to show: one small request to iCloud, new addresses, and their life.
+  const icloud = fakeICloud({ photos: N });
+  const got = await withFetch(icloud, () => albumUrls(FAKE_ALBUM, store, ['g7', 'g8', 'g7', 'gone', 5]));
+  assert.deepEqual(got.urls, {
+    g7: { t: 'https://cvws.icloud-content.com/t7.jpg', u: 'https://cvws.icloud-content.com/f7.jpg' },
+    g8: { t: 'https://cvws.icloud-content.com/t8.jpg', u: 'https://cvws.icloud-content.com/f8.jpg' },
+  });
+  assert.ok(got.ttl > 19 * MINUTE && got.ttl <= 20 * MINUTE);
+  assert.deepEqual(icloud.calls.map((c) => [c.path, c.req.photoGuids]), [['webasseturls', ['g8', 'g7']]], 'photos not in the album are never sent to iCloud');
+  // However many are asked for, one call reaches iCloud for a bounded number, in small requests side by side.
+  const many = fakeICloud({ photos: N });
+  const lots = await withFetch(many, () => albumUrls(FAKE_ALBUM, store, Array.from({ length: 500 }, (_, i) => `g${i}`)));
+  assert.equal(Object.keys(lots.urls).length, URLS_MAX);
+  assert.ok(many.calls.every((c) => c.path === 'webasseturls' && c.req.photoGuids.length <= 40));
+  // Nothing to look up, or iCloud down: an empty answer, or an error the screen can try again after.
+  const quiet = fakeICloud();
+  assert.deepEqual(await withFetch(quiet, () => albumUrls(FAKE_ALBUM, store, [])), { urls: {}, ttl: 0 });
+  assert.deepEqual(await withFetch(quiet, () => albumUrls(FAKE_ALBUM, memoryStore(), ['g1'])), { urls: {}, ttl: 0 });
+  assert.deepEqual(await withFetch(quiet, () => albumUrls('https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t', store, ['g1'])), { urls: {}, ttl: 0 });
+  assert.equal(quiet.calls.length, 0);
+  await assert.rejects(withFetch(fakeICloud({ hang: true }), () => albumUrls(FAKE_ALBUM, store, ['g1'], { deadline: Date.now() + 300 })));
+
+  // Settings' "Checked" is when iCloud last answered about the album: its list read again, not only its first load.
+  const mm = await store.get(key);
+  mm.list.at = mm.live.at + 20 * MINUTE;
+  assert.equal(albumInfo(mm, true).updated.getTime(), mm.list.at);
+});
+
+// The screen's side of that: the address book in public/js/photo-list.js.
+test('the screen’s address book: photos carry no address, dead ones are never used, and asking is batched', async () => {
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    const MINUTE = 60000;
+    const calls = [];
+    const pages = { gen1: { gen: 'gen1', next: null, ttl: 20 * MINUTE, photos: [1, 2, 3, 4, 5].map((i) => ({ id: `g${i}`, w: 4, h: 3, d: null, by: '', t: `t${i}?first`, u: `u${i}?first` })) } };
+    let answer = (ids) => ({ urls: Object.fromEntries(ids.map((id) => [id, { t: `${id}-t?${calls.length}`, u: `${id}-u?${calls.length}` }])), ttl: 20 * MINUTE });
+    const album = photoList(async (path, opts) => {
+      calls.push({ path, ids: opts?.body?.ids });
+      if (path.startsWith('photos?')) return pages.gen1;
+      return answer(opts.body.ids);
+    });
+    assert.equal(await album.sync({ set: true, gen: 'gen1' }), 'new');
+    // The list has no addresses in it; the ones a new album came with are in the book, for as long as they last.
+    assert.deepEqual(Object.keys(album.photos()[0]).sort(), ['by', 'd', 'h', 'id', 'w']);
+    assert.equal(album.src('g1', 'u'), 'u1?first');
+    assert.equal(album.src('g1', 't'), 't1?first');
+    assert.match(album.img(album.photos()[0], 't', 'class="x"'), /^<img class="x" data-pid="g1" data-size="t" src="t1\?first" alt="">$/);
+    assert.equal(await album.need(['g1', 'g2']), false, 'nothing to ask for');
+    assert.equal(calls.filter((c) => c.path === 'photos/urls').length, 0);
+
+    // 19½ minutes on they are as good as dead: never handed out, and a picture is written without one.
+    clock += 19.5 * MINUTE;
+    assert.equal(album.src('g1', 'u'), '');
+    assert.match(album.img(album.photos()[0]), /^<img data-pid="g1" data-size="t" alt="">$/);
+    // Asking: one call for what is missing; the same photos asked for again meanwhile wait for that call.
+    const [a, b] = await Promise.all([album.need(['g1', 'g2', 'g2']), album.need(['g2', 'g3'])]);
+    assert.deepEqual([a, b], [true, true]);
+    assert.deepEqual(calls.filter((c) => c.path === 'photos/urls').map((c) => c.ids), [['g1', 'g2'], ['g3']]);
+    assert.equal(album.src('g2', 'u'), 'g2-u?2');
+    // "ahead": Home asks for addresses that will still work when each photo's turn comes.
+    clock += 5 * MINUTE;
+    assert.equal(await album.need(['g1'], { ahead: 10 * MINUTE }), false);
+    assert.equal(await album.need(['g1'], { ahead: 17 * MINUTE }), true);
+    assert.equal(album.src('g1', 'u'), 'g1-u?4');
+
+    // The server has no address for a photo: it isn't asked for again for half a minute, however often it's drawn.
+    answer = () => ({ urls: {}, ttl: 0 });
+    assert.equal(await album.need(['g5']), false);
+    assert.equal(await album.need(['g5']), false);
+    assert.equal(calls.filter((c) => c.ids?.includes('g5')).length, 1);
+    clock += 31000;
+    await album.need(['g5']);
+    assert.equal(calls.filter((c) => c.ids?.includes('g5')).length, 2);
+    // A picture that failed to load: its address is dropped, and may be asked for again at once.
+    album.drop('g1');
+    assert.equal(album.src('g1', 'u'), '');
+    answer = (ids) => ({ urls: Object.fromEntries(ids.map((id) => [id, { t: 'new-t', u: 'new-u' }])) });
+    assert.equal(await album.need(['g1']), true);
+    assert.equal(album.src('g1', 't'), 'new-t');
+    // A call that fails is no address, not an error for whoever is drawing.
+    const down = photoList(async () => { throw new Error('offline'); });
+    assert.equal(await down.need(['g1']), false);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test('pairing only accepts the right kind of link', () => {

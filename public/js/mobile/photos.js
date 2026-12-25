@@ -1,5 +1,5 @@
 // Photos on the phone: the album as a grid, and one photo at a time to swipe through.
-import { M, register, top, call, go, draw, toast } from './core.js';
+import { M, register, top, call, go, draw, toast, photoImg, fillPhotos, needPhotos } from './core.js';
 import { icon } from '../icons.js';
 import { esc, wall, plural, longDate } from '../util.js';
 
@@ -24,12 +24,15 @@ function openViewer() {
   const fav = M.state.flags.fav.includes(p.id);
   const when = p.d ? longDate(wall(p.d)) + `, ${wall(p.d).slice(0, 4)}` : '';
   el.className = 'm-viewer on';
-  el.innerHTML = `<img src="${esc(p.u)}" alt="">
+  el.innerHTML = `${photoImg(p, 'u')}
     <div class="mv-top"><button class="mv-btn" data-act="v-close" aria-label="Close">${icon('x')}</button><span class="tn">${i + 1} of ${list.length}</span>
       <button class="mv-btn${fav ? ' on' : ''}" data-act="v-fav" aria-label="Favourite" aria-pressed="${fav}">${icon('heart', fav ? 'fill' : '')}</button></div>
     ${list.length > 1 ? `<button class="mv-btn mv-step mv-prev" data-act="v-step" data-by="-1" aria-label="Previous photo">${icon('cl')}</button><button class="mv-btn mv-step mv-next" data-act="v-step" data-by="1" aria-label="Next photo">${icon('cr')}</button>` : ''}
     ${when || p.by ? `<div class="mv-cap">${when ? `<span class="w6">${when}</span>` : ''}${p.by ? `<span>Added by ${esc(p.by)}</span>` : ''}</div>` : ''}`;
   document.documentElement.classList.add('m-locked');
+  // The photo's address is asked for with its neighbours', so a swipe either way finds the next one ready.
+  if (list.length > 1) needPhotos([-2, -1, 0, 1, 2].map((k) => list[(i + k + 2 * list.length) % list.length].id));
+  fillPhotos(el);
 }
 function closeViewer() {
   const el = viewer();
@@ -103,7 +106,7 @@ register('photos', {
     const list = shown();
     return `${top('Photos', `${esc(s.sources.photos.name || 'Shared album')} · ${plural(all, 'photo')}`)}
       <div class="seg seg--fill m-seg">${[['all', 'All'], ['fav', 'Favourites']].map(([v, l]) => `<button${P.filter === v ? ' class="on"' : ''} data-act="filter" data-v="${v}">${l}</button>`).join('')}</div>
-      ${list.length ? `<div class="m-photos">${list.map((p) => `<a class="m-ph" data-act="open" data-id="${esc(p.id)}"><img loading="lazy" src="${esc(p.t)}" alt=""></a>`).join('')}</div>`
+      ${list.length ? `<div class="m-photos" data-more="60">${list.map((p) => `<a class="m-ph" data-act="open" data-id="${esc(p.id)}">${photoImg(p, 't', 'loading="lazy"')}</a>`).join('')}</div>`
     : `<section class="panel"><p class="c3">No favourites yet. Open a photo and tap the heart.</p></section>`}`;
   },
   mounted() { wire(); if (M.arg) openViewer(); else closeViewer(); },

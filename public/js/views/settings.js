@@ -3,7 +3,7 @@
 // The calendar and the album are one component (sourcePanel): what is linked, a look at what it is giving the
 // screen, and Link, Unlink and Switch back. The steps for linking are in a dialog (linkSheet), opened by Link, so a
 // code is only asked for (and the database only touched) when someone is actually linking something.
-import { S, statusHtml, save, sheet, closeSheet, toast, setState, sun, albumStatus, retryAlbum } from '../core.js';
+import { S, statusHtml, save, sheet, closeSheet, toast, setState, sun, albumStatus, retryAlbum, photoImg, fillPhotos } from '../core.js';
 import { icon } from '../icons.js';
 import { pairing, spaced } from '../connect.js';
 import { qrSvg } from '../qr.js';
@@ -193,7 +193,8 @@ function sourceLook(kind, src) {
   }
   const hidden = new Set(S.state.flags.hidden);
   const four = S.state.photos.filter((p) => !hidden.has(p.id)).slice(0, 4);
-  return `<a class="src-th" data-go="photos">${four.map((p) => `<img src="${esc(p.t)}" alt="">`).join('')}${'<span></span>'.repeat(4 - four.length)}</a>`;
+  // Each picture gets its address when it is drawn (fillPhotos, in draw): the addresses only last 20 minutes.
+  return `<a class="src-th" data-go="photos">${four.map((p) => photoImg(p, 't')).join('')}${'<span></span>'.repeat(4 - four.length)}</a>`;
 }
 
 function sourcePanel(kind) {
@@ -623,6 +624,7 @@ function draw() {
       <section class="stack">${lookPanel()}${generalPanel()}</section>
       <section class="stack">${datesPanel()}${screenPanel()}${thisScreen()}</section></main>`;
   if (root.querySelector('.src-load')) ticking();
+  fillPhotos(root);
 }
 
 async function act(name, t) {
