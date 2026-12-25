@@ -47,6 +47,9 @@ const rgba = ([r, g, b], a) => `rgba(${r}, ${g}, ${b}, ${a})`;
 // The thumbnail, fetched in a way that lets the page read its pixels (the photo host has to allow that, and a copy
 // the browser cached for an ordinary <img> wouldn't do). If the host says no, the picture is loaded the ordinary way:
 // it can still be drawn as the backdrop, but its colours can't be read, and the accent stays the page's own.
+// The page's Content-Security-Policy (vercel.json) has to allow both halves of this: the fetch (iCloud's image
+// host is in connect-src) and the picture made from what came back (blob: is in img-src). Without either, every
+// photo ends up on the ordinary way and the accent never moves.
 async function load(url) {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), 8000);

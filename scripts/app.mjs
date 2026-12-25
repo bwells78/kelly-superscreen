@@ -322,6 +322,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── server ─────────────────────────────────────────────────
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', mp3: 'audio/mpeg', png: 'image/png', jpg: 'image/jpeg', ico: 'image/x-icon' };
+// Pages go out with the headers production sends (vercel.json), so what its Content-Security-Policy stops is
+// stopped here too. The sample photos come from picsum.photos where the real ones come from iCloud's image host,
+// so picsum is allowed exactly where that host is: take the host out of vercel.json and the accent stops following
+// the photo here, as it would on the frame.
+const ICLOUD_IMAGES = 'https://*.icloud-content.com';
+const HEADERS = JSON.parse(fs.readFileSync(path.join(PUBLIC, '..', 'vercel.json'), 'utf8')).headers.find((h) => h.source === '/(.*)').headers
+  .map((h) => ({ ...h, value: h.value.replace(ICLOUD_IMAGES, `${ICLOUD_IMAGES} https://picsum.photos https://*.picsum.photos`) }));
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const json = (d, status = 200) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(d)); };
@@ -474,6 +482,7 @@ const server = http.createServer(async (req, res) => {
   if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.statusCode = 404; return res.end('not found'); }
   res.setHeader('Content-Type', TYPES[file.split('.').pop()] || 'application/octet-stream');
   res.setHeader('Cache-Control', 'no-cache');
+  for (const h of HEADERS) res.setHeader(h.key, h.value);
   let out = fs.readFileSync(file);
   // ?at=09:05 pretends it's that time of day in the household's time zone (handy for screenshots).
   const fake = /^\d{1,2}:\d{2}$/.test(url.searchParams.get('at') || '') && rel === 'index.html' && url.searchParams.get('at');

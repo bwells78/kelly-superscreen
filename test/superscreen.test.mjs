@@ -1,6 +1,7 @@
 // Run with: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseFeed, normalizeFeedUrl, maskLink, eventsBetween, previewCalendar } from '../lib/calendar.js';
 import { verseFor, builtInText, normalizeRef, TRANSLATIONS, DEFAULT_TRANSLATION } from '../lib/verses.js';
 import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdowns.js';
@@ -176,6 +177,22 @@ test('checking an album gives up before the function’s time limit, with an err
   assert.ok(ICLOUD_BUDGET < 60000);
   const photos = legacyPhotos(legacyList(fakeStream(2), 'h').items, {}).photos;
   assert.equal(photos.length, 0, 'a photo without an address is left out');
+});
+
+// The accent is read from the photo's pixels, which takes a fetch() of the thumbnail from iCloud's image host and
+// an image made from the answer (a blob: address). The page's Content-Security-Policy decides whether either may
+// happen at all: while they were missing from it, the accent stayed orange on every photo in production, and only
+// there (backdrop.js then falls back to a picture it can draw but not read).
+test('the page may read a photo’s colours: the Content-Security-Policy allows the fetch and the blob', () => {
+  const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const csp = vercel.headers.flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value;
+  const directive = (name) => csp.split(';').map((d) => d.trim().split(/\s+/)).find((d) => d[0] === name);
+  const connect = directive('connect-src');
+  assert.ok(connect, 'connect-src is set');
+  assert.ok(connect.includes("'self'"));
+  assert.ok(connect.includes('https://*.icloud-content.com'), 'iCloud’s image host may be fetched from');
+  assert.ok(!connect.includes('*') && !connect.includes('https:'), 'and nothing wider than that');
+  assert.ok(directive('img-src').includes('blob:'), 'the fetched thumbnail may be made into an image');
 });
 
 // frame_cache in memory, as lib/album.js uses it.
