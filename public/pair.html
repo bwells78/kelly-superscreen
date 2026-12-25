@@ -11,7 +11,9 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&display=swap">
 <link rel="stylesheet" href="/css/system.css">
 <style>
-  /* The page a phone opens from the screen's QR code: one box and one button. Same tokens as the screen. */
+  /* The page a phone opens from the screen's QR code: one box and one button, with the way back to the phone site
+     (/m) under it whatever the box is showing, so a sent link or a spent code is never a dead end. Same tokens as
+     the screen. */
   body { width: auto; height: auto; min-height: 100vh; overflow: auto; user-select: text; padding: max(24px, env(safe-area-inset-top)) 20px 40px; }
   main { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-4); }
   .panel { display: flex; flex-direction: column; gap: var(--sp-4); }
@@ -49,6 +51,7 @@
     <h1>Sent</h1>
     <p class="c2" id="done-t">Look at the screen. It shows what it found in a few seconds.</p>
   </section>
+  <a class="btn" href="/m"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Back to the app</a>
 </main>
 <script type="module" src="/js/pair-page.js"></script>
 </body>
