@@ -1,13 +1,13 @@
 // Single API function. vercel.json rewrites /api/<path> here as ?path=<path>.
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { sql, cacheSet, cachedWithMeta, ensureSchema } from '../lib/db.js';
+import { sql, cacheGet, cacheSet, cachedWithMeta, ensureSchema } from '../lib/db.js';
 import { loadCalendar, eventsBetween, previewCalendar, todayInTz } from '../lib/calendar.js';
 import { loadWeather } from '../lib/weather.js';
-import { loadAlbum, previewAlbum } from '../lib/photos.js';
+import { loadAlbum, previewAlbum, relistAlbum, sameList, isLegacyAlbum, LIST_AGE } from '../lib/photos.js';
 import { saveBirthdays, allBirthdays, deleteBirthday } from '../lib/birthdays.js';
 import { buildCountdowns } from '../lib/countdowns.js';
 import { listItems, addItem, toggleItem, deleteItem, clearChecked, useTodoist } from '../lib/lists.js';
-import { loadSettings, saveSetting, sourceUrl, sourceInfo, switchSource, undoSource } from '../lib/settings.js';
+import { loadSettings, saveSetting, sourceUrl, sourceInfo, switchSource, unlinkSource, undoSource } from '../lib/settings.js';
 import { loadNote, saveNote } from '../lib/note.js';
 import { verseFor, lookupVerse, builtInText, TRANSLATIONS } from '../lib/verses.js';
 import { startPairing, pairingInfo, submitPairing, typedPairing, getPairing, savePreview, finishPairing, cleanCode, KINDS, claimPhone, phoneSession, phoneChanged } from '../lib/pairing.js';
@@ -16,6 +16,9 @@ import { PEOPLE, USUALS } from '../lib/config.js';
 
 const MIN = 60000;
 const DAY = 86400000;
+// Checking a link sent from a phone gets most of the function's 60 seconds: a big legacy album's first
+// webstream can take iCloud about 50. What's left is for saving what it found.
+const CHECK_BUDGET = 54000;
 const VERSION = process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || 'dev';
 
 const json = (data, status = 200) =>
@@ -38,17 +41,57 @@ const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 // ── data loaders, cached in frame_cache ──────────────────────────────────────
 const calKey = (url) => `cal:${hash(url)}`;
 const albumKey = (url) => `album:${hash(url)}`;
+// A legacy album's list of photos, without image addresses (see loadLegacyAlbum). Kept by the check, so
+// "Use this album" and later refreshes don't wait for iCloud to list a big album again.
+const listKey = (url) => `albumlist:${hash(url)}`;
+const errKey = (url) => `albumerr:${hash(url)}`;
 const EMPTY = { data: null, ok: false, updated: null };
+const ALBUM_AGE = 40 * MIN;
+// The state never waits longer than this for the calendar; after that it goes out with the copy cached before.
+const STATE_WAIT = 8000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function calendarData(stored) {
+async function calendarData(stored) {
   const url = sourceUrl(stored, 'calendar');
-  return url ? settle(cachedWithMeta(calKey(url), 10 * MIN, () => loadCalendar(url)), { ...EMPTY, error: 'Couldn’t reach the calendar.' }) : EMPTY;
+  if (!url) return EMPTY;
+  const job = settle(cachedWithMeta(calKey(url), 10 * MIN, () => loadCalendar(url)), { ...EMPTY, error: 'Couldn’t reach the calendar.' });
+  const done = await Promise.race([job, sleep(STATE_WAIT).then(() => null)]);
+  if (done) return done;
+  const hit = await settle(cacheGet(calKey(url)));
+  return hit ? { data: hit.data, updated: hit.updated, ok: true, loading: true } : { ...EMPTY, loading: true };
 }
 
-// Apple's image addresses expire, so the album list is refreshed well inside their lifetime.
-function albumData(stored) {
+async function loadAlbumWithList(url, options = {}) {
+  const saved = await cacheGet(listKey(url));
+  return loadAlbum(url, { ...options, list: saved?.data, onList: (list) => cacheSet(listKey(url), list) });
+}
+
+// The state only reads the album from the cache: iCloud can take most of a minute over a big album, so the photos
+// are loaded by a call of their own (album/load), which the screen makes when this says the album is due.
+// Apple's image addresses expire, so they're asked for again every ALBUM_AGE, and a legacy album's list every LIST_AGE.
+async function albumData(stored) {
   const url = sourceUrl(stored, 'photos');
-  return url ? settle(cachedWithMeta(albumKey(url), 40 * MIN, () => loadAlbum(url)), { ...EMPTY, error: 'Couldn’t reach the album.' }) : EMPTY;
+  if (!url) return EMPTY;
+  const [rows, listed] = await Promise.all([
+    settle(sql`SELECT key, data, updated FROM frame_cache WHERE key IN (${albumKey(url)}, ${errKey(url)})`, []),
+    isLegacyAlbum(url) ? settle(sql`SELECT (data->>'at')::bigint AS at FROM frame_cache WHERE key = ${listKey(url)}`, []) : null,
+  ]);
+  const album = rows.find((r) => r.key === albumKey(url));
+  const err = rows.find((r) => r.key === errKey(url));
+  const failed = !!err && (!album || new Date(err.updated) > new Date(album.updated));
+  const expires = album?.data?.expires ? new Date(album.data.expires).getTime() : NaN;
+  const stale = !album || Date.now() - new Date(album.updated) >= ALBUM_AGE || expires - Date.now() < 15 * MIN;
+  const listDue = !!listed && !(Date.now() - Number(listed[0]?.at) < LIST_AGE);
+  return {
+    data: album?.data || null, updated: album ? new Date(album.updated) : null,
+    ok: !!album && !failed, loading: !album && !failed, error: failed ? err.data.error : '', due: stale || listDue,
+  };
+}
+
+// The name a calendar or album link was last loaded as (for "Switch back"), without loading it again.
+async function cachedName(kind, url) {
+  const rows = await settle(sql`SELECT data->>'name' AS name FROM frame_cache WHERE key = ${kind === 'calendar' ? calKey(url) : albumKey(url)}`, []);
+  return rows[0]?.name || '';
 }
 
 function weatherData(settings) {
@@ -66,8 +109,8 @@ function sources(stored, cal, album) {
   const c = sourceInfo(stored, 'calendar');
   const p = sourceInfo(stored, 'photos');
   return {
-    calendar: { ...c, name: c.name || cal.data?.name || '', ok: cal.ok, checked: cal.updated, error: cal.ok ? '' : cal.error || '' },
-    photos: { ...p, name: p.name || album.data?.name || '', ok: album.ok, checked: album.updated, error: album.ok ? '' : album.error || '', count: album.data?.photos?.length || 0 },
+    calendar: { ...c, name: c.name || cal.data?.name || '', ok: cal.ok, checked: cal.updated, error: cal.ok ? '' : cal.error || '', loading: !!cal.loading },
+    photos: { ...p, name: p.name || album.data?.name || '', ok: album.ok, checked: album.updated, error: album.ok ? '' : album.error || '', count: album.data?.photos?.length || 0, loading: !!album.loading, due: !!album.due },
   };
 }
 
@@ -114,7 +157,8 @@ async function versesPage(from) {
 }
 
 // The phone (or the on-screen box) sent something: check it once and keep what it found.
-async function checkPairing(row, settings) {
+// If iCloud was only slow, nothing is kept, so the screen can ask again (iCloud is usually quick the second time).
+async function checkPairing(row, settings, deadline) {
   if (row.preview) return row.preview;
   let preview;
   try {
@@ -123,26 +167,31 @@ async function checkPairing(row, settings) {
       await cacheSet(calKey(row.value), cal);
       preview = { ok: true, ...previewCalendar(cal) };
     } else if (row.kind === 'photos') {
-      const album = await loadAlbum(row.value, { preview: true });
+      const album = await loadAlbumWithList(row.value, { preview: true, deadline });
       preview = { ok: true, ...previewAlbum(album) };
     } else {
       preview = { ok: true, ...(await lookupVerse(row.value, settings.general.translation)), translation: TRANSLATIONS[settings.general.translation].abbr };
     }
   } catch (err) {
+    if (err.slow) return { ok: false, slow: true, error: err.message };
     preview = { ok: false, error: err.message };
   }
   await savePreview(row.code, preview);
   return preview;
 }
 
-async function pairStatus(code) {
+// The screen asks every few seconds, so this answers at once: "checking" once a link has arrived.
+// The check itself runs in pair/check, which the screen calls once it sees "checking".
+async function pairStatus(code, { check = false, deadline } = {}) {
   const row = await getPairing(code);
   if (!row) return { status: 'expired' };
   if (!row.submitted) return { status: new Date(row.expires) < new Date() ? 'expired' : 'waiting', expires: row.expires };
-  if (row.kind === 'settings') return { status: new Date(row.expires) < new Date() ? 'ended' : 'claimed', kind: row.kind, device: row.device, submitted: row.submitted, changed: row.preview?.changed || '' };
-  const { settings } = await loadSettings();
-  const preview = await checkPairing(row, settings);
-  return { status: preview.ok ? 'found' : 'error', kind: row.kind, device: row.device, submitted: row.submitted, preview };
+  const sent = { kind: row.kind, device: row.device, submitted: row.submitted };
+  if (row.kind === 'settings') return { status: new Date(row.expires) < new Date() ? 'ended' : 'claimed', ...sent, changed: row.preview?.changed || '' };
+  if (!row.preview && !check) return { status: 'checking', ...sent };
+  const { settings } = row.preview ? {} : await loadSettings();
+  const preview = row.preview || await checkPairing(row, settings, deadline);
+  return { status: preview.ok ? 'found' : preview.slow ? 'slow' : 'error', ...sent, preview };
 }
 
 async function body(request) {
@@ -209,6 +258,7 @@ async function phoneRoute(path, request, url, POST) {
 
 export default {
   async fetch(request) {
+    const started = Date.now();
     const url = new URL(request.url);
     const path = url.searchParams.get('path') || '';
     const POST = request.method === 'POST';
@@ -292,6 +342,7 @@ export default {
         return json({ code, expires, url: `${url.origin}/${kind === 'settings' ? 'phone' : 'pair'}?c=${code}` });
       }
       if (path === 'pair/status' && !POST) return json(await pairStatus(url.searchParams.get('c')));
+      if (path === 'pair/check' && POST) return json(await pairStatus((await body(request)).code, { check: true, deadline: started + CHECK_BUDGET }));
       if (path === 'pair/typed' && POST) {
         const { kind, value } = await body(request);
         if (!KINDS.includes(kind) || kind === 'settings') return json({ error: 'bad kind' }, 400);
@@ -304,9 +355,48 @@ export default {
         const row = await getPairing(cleanCode((await body(request)).code));
         if (!row?.submitted || !row.preview?.ok || !['calendar', 'photos'].includes(row.kind)) return json({ error: 'Send the link again.' }, 400);
         const { stored } = await loadSettings();
-        const current = row.kind === 'calendar' ? await calendarData(stored) : await albumData(stored);
-        await switchSource(stored, row.kind, row.value, row.preview.name, current.data?.name);
+        // Tapped again after it worked (or after its answer got lost): switching to the same link would lose the way back.
+        const old = sourceUrl(stored, row.kind);
+        if (old !== row.value) await switchSource(stored, row.kind, row.value, row.preview.name, old && await cachedName(row.kind, old), row.code);
         await finishPairing(row.code);
+        return json(await state());
+      }
+      // The screen loads the album's photos with this when the state says they're due, in the background. Each call
+      // does one slow thing inside the time budget: list a legacy album again (then more: true, and the screen calls
+      // again for the image addresses), or ask for the image addresses.
+      if (path === 'album/load' && POST) {
+        const { stored } = await loadSettings();
+        const u = sourceUrl(stored, 'photos');
+        if (!u) return json({ changed: false });
+        const deadline = started + CHECK_BUDGET;
+        try {
+          if (isLegacyAlbum(u)) {
+            const saved = (await cacheGet(listKey(u)))?.data;
+            if (!saved?.items?.length || Date.now() - saved.at >= LIST_AGE) {
+              const list = await relistAlbum(u, saved, deadline);
+              await cacheSet(listKey(u), list === saved ? { ...saved, at: Date.now() } : list);
+              if (!sameList(list, saved)) await sql`UPDATE frame_cache SET updated = to_timestamp(0) WHERE key = ${albumKey(u)}`;
+              return json({ more: true });
+            }
+          }
+          const rows = await sql`SELECT updated FROM frame_cache WHERE key = ${albumKey(u)}`;
+          if (rows[0] && Date.now() - new Date(rows[0].updated) < ALBUM_AGE) return json({ changed: false });
+          await cacheSet(albumKey(u), await loadAlbumWithList(u, { deadline }));
+          await sql`DELETE FROM frame_cache WHERE key = ${errKey(u)}`;
+          return json({ changed: true });
+        } catch (err) {
+          console.error(`album: ${err.message}`);
+          if (err.slow) return json({ changed: false, error: err.message });
+          await cacheSet(errKey(u), { error: err.message });
+          return json({ changed: true, error: err.message });
+        }
+      }
+      if (path === 'source/unlink' && POST) {
+        const { kind } = await body(request);
+        if (!['calendar', 'photos'].includes(kind)) return json({ error: 'bad kind' }, 400);
+        const { stored } = await loadSettings();
+        const old = sourceUrl(stored, kind);
+        if (old) await unlinkSource(stored, kind, sourceInfo(stored, kind).name || await cachedName(kind, old));
         return json(await state());
       }
       if (path === 'source/undo' && POST) {
@@ -380,11 +470,12 @@ export default {
         const { settings, stored } = await loadSettings();
         const { lat, lon } = settings.general.place;
         const keys = [`wx:${lat},${lon},${settings.general.units}`];
-        for (const kind of ['calendar', 'photos']) {
-          const u = sourceUrl(stored, kind);
-          if (u) keys.push(kind === 'calendar' ? calKey(u) : albumKey(u));
-        }
+        const cal = sourceUrl(stored, 'calendar');
+        const album = sourceUrl(stored, 'photos');
+        if (cal) keys.push(calKey(cal));
         await sql`DELETE FROM frame_cache WHERE key = ANY(${keys})`;
+        // The album keeps its photos until album/load has new ones: it's only marked as due.
+        if (album) await sql`UPDATE frame_cache SET updated = to_timestamp(0) WHERE key = ${albumKey(album)}`;
         return json(await state());
       }
       return json({ error: 'not found' }, 404);

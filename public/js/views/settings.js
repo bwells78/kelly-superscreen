@@ -10,6 +10,7 @@ import { zoneName, zoneOptions, QUIET_FROM, QUIET_TO, RETURN, minutes, hm as hmF
 const RELEASE = '2.0';
 
 const hm = (t) => hmFor(t, S.state.settings.general.clock === '24');
+const nPhotos = (n) => `${(+n || 0).toLocaleString('en-US')} ${+n === 1 ? 'photo' : 'photos'}`;
 const MAX_DATES = 6;
 
 // What each source is called, and how to get its link on an iPhone.
@@ -27,19 +28,34 @@ const KIND = {
 let root;
 // One pairing per source while its steps are on screen, with whatever was last typed or went wrong.
 const pairs = {};
-const flow = { calendar: { typing: false, error: '' }, photos: { typing: false, error: '' } };
+const fresh = () => ({ typing: false, error: '', using: false, useError: '' });
+const flow = { calendar: fresh(), photos: fresh() };
 
 // ── sources ─────────────────────────────────────────────────────────────────
-function sourceStatus(src) {
+function sourceStatus(kind, src) {
   if (!src.set) return '<span class="tag">Not set up</span>';
+  if (src.loading) return `<span class="tag">${icon('timer')}Loading ${kind === 'photos' ? 'photos' : 'events'}</span>`;
   if (!src.ok) return `<span class="tag accent">${icon('info')}Can’t reach it</span>`;
   return `<span class="tag ok">${icon('check')}Connected</span>`;
 }
 
+// While a link is being checked: seconds since it arrived, a bar that fills towards (never to) the end, and
+// what's going on. A big shared album can keep iCloud busy for most of a minute.
+const checkSecs = (p) => Math.max(0, Math.floor((Date.now() - p.since) / 1000));
+const checkFill = (kind, s) => (1 - Math.exp(-s / (kind === 'photos' ? 22 : 6))) * 0.96;
+function checkMsg(kind, p, s) {
+  if (p.tries > 1) return 'iCloud is slow today. Asking it once more…';
+  if (kind === 'calendar') return s < 8 ? 'Reading the calendar from iCloud.' : 'Still reading. Big calendars take a little longer.';
+  if (s < 6) return 'Asking iCloud for the album.';
+  if (s < 40) return 'Big albums take iCloud up to a minute to list. Keep this open.';
+  return 'Almost there. iCloud is still listing the photos.';
+}
+const sentLabel = (p) => (p.device === 'this screen' ? 'Typed on this screen' : `From ${esc(p.device || 'a phone')}, ${timeFull(wall(Date.parse(p.submitted) || Date.now()))}`);
+
 function sourceSub(kind, src) {
   const k = KIND[kind];
-  if (!src.set) return `No ${k.noun} yet`;
-  return [k.type, kind === 'photos' ? src.count && `${src.count} photos` : src.masked].filter(Boolean).join(' · ');
+  if (!src.set) return src.previous?.name ? `Unlinked from ${esc(src.previous.name)}` : 'Connect one to show it here';
+  return [k.type, kind === 'photos' ? src.count && nPhotos(src.count) : src.masked].filter(Boolean).join(' · ');
 }
 
 function stepsHtml(kind) {
@@ -49,21 +65,39 @@ function stepsHtml(kind) {
   const src = S.state.sources[kind];
   const found = p?.status === 'found' && p.preview?.ok;
   const done = (n, label, end = '') => `<div class="step is-done"><div class="step-h"><span class="n">${icon('check')}</span><span class="w6">${label}</span>${end}</div>`;
+  const sentStep = () => done(2, 'Send the link to this screen', `<span class="t1 c3">${icon(p.device === 'this screen' ? 'type' : 'phone')}${sentLabel(p)}</span>`);
+
+  if (p?.status === 'checking') {
+    const s = checkSecs(p);
+    return `${done(1, 'Copy the public link on an iPhone')}</div>
+      ${sentStep()}</div>
+      <div class="step is-on"><div class="step-h"><span class="n">3</span><span class="w6">Check it and switch</span></div>
+        <div class="step-b"><div class="well chk" role="status"><div class="chk-top"><span class="cur-i">${icon(k.icon)}</span>
+            <div class="sub"><span class="t3 w6">Checking the ${k.noun}</span><span class="c2 chk-m">${checkMsg(kind, p, s)}</span></div>
+            <span class="t3 w6 tn c3 chk-s">${s} s</span></div>
+          <div class="chk-bar"><i style="transform:scaleX(${checkFill(kind, s).toFixed(3)})"></i></div></div>
+          <div class="act"><button class="btn btn--soft" data-act="again" data-k="${kind}">Try a different link</button></div></div></div>`;
+  }
 
   if (found) {
     const pv = p.preview;
-    const sent = p.device === 'this screen' ? 'Typed on this screen' : `From ${esc(p.device || 'a phone')}, ${timeFull(wall(Date.parse(p.submitted) || Date.now()))}`;
     const list = kind === 'calendar'
       ? `<div class="found-l">${(pv.next || []).map((e) => { const w = wall(Date.parse(e.start)); return `<div><span class="c3 tn">${DOW3[dowOf(w)]} ${timeFull(w)}</span><span class="w5 ell">${esc(e.title)}</span></div>`; }).join('')}</div>`
       : '';
     const lead = kind === 'photos' && pv.thumbs?.length ? `<div class="thumbs">${pv.thumbs.map((t) => `<img src="${esc(t)}" alt="">`).join('')}</div>` : '';
-    const count = kind === 'calendar' ? `${pv.count} events coming up` : `${pv.count} photos`;
+    const count = kind === 'calendar' ? `${pv.count} events coming up` : nPhotos(pv.count);
+    const use = f.using
+      ? `<button class="btn btn--accent" disabled aria-busy="true">${icon('timer')}Switching…</button>`
+      : `<button class="btn btn--accent" data-act="use" data-k="${kind}">${k.use}</button>`;
+    const said = f.using ? `<p class="use-m c2">${kind === 'photos' ? `Getting ${nPhotos(pv.count)} ready. This takes a few seconds.` : 'Loading the calendar. This takes a few seconds.'}</p>`
+      : f.useError ? `<p class="use-m c2"><span class="err">${esc(f.useError)}</span></p>` : '';
     return `${done(1, 'Copy the public link on an iPhone')}</div>
-      ${done(2, 'Send the link to this screen', `<span class="t1 c3">${icon(p.device === 'this screen' ? 'type' : 'phone')}${sent}</span>`)}</div>
+      ${sentStep()}</div>
       <div class="step is-on"><div class="step-h"><span class="n">3</span><span class="w6">Check it and switch</span></div>
         <div class="step-b"><div class="well found"><div class="found-top">${lead}<div class="sub"><span class="w6">${esc(pv.name)}</span><span class="t1 c3">${k.type} · ${count}</span></div><span class="tag ok">${icon('check')}Link works</span></div>${list}</div>
-          <div class="act"><button class="btn btn--accent" data-act="use" data-k="${kind}">${k.use}</button><button class="btn btn--soft" data-act="again" data-k="${kind}">Try a different link</button></div>
-          ${src.set && src.name ? `<div class="note">${icon('undo')}${esc(src.name)} stays saved for 7 days, so you can switch back.</div>` : ''}</div></div>`;
+          <div class="act">${use}<button class="btn btn--soft" data-act="again" data-k="${kind}"${f.using ? ' disabled' : ''}>Try a different link</button></div>
+          ${said}
+          ${src.set && src.name && !said ? `<div class="note">${icon('undo')}${esc(src.name)} stays saved for 7 days, so you can switch back.</div>` : ''}</div></div>`;
   }
 
   const wait = !p || p.status === 'starting' || !p.url;
@@ -85,6 +119,8 @@ function stepsHtml(kind) {
     <div class="step is-todo"><div class="step-h"><span class="n">3</span><span class="w6">Check it and switch</span></div></div>`;
 }
 
+const unlinkBtn = (kind, src) => (src.set ? `<button class="btn btn--sm btn--soft" data-act="unlink" data-k="${kind}">Unlink</button>` : '');
+
 function undoNote(kind) {
   const prev = S.state.sources[kind].previous;
   if (!prev?.name) return '';
@@ -93,10 +129,10 @@ function undoNote(kind) {
 
 function calendarPanel() {
   const src = S.state.sources.calendar;
-  return `<div class="panel src"><div class="ph"><span class="h3">Calendar</span><span class="ph-end">${sourceStatus(src)}</span></div>
+  return `<div class="panel src"><div class="ph"><span class="h3">Calendar</span><span class="ph-end">${sourceStatus('calendar', src)}</span></div>
     <div class="well cur"><span class="cur-i">${icon('calendar')}</span>
-      <div class="sub"><span class="w6">${esc(src.name || (src.set ? 'Family calendar' : 'No calendar yet'))}</span><span class="t1 c3 ell">${src.error ? esc(src.error) : sourceSub('calendar', src)}</span></div>
-      ${src.checked ? `<span class="t1 c3">Checked ${timeFull(wall(Date.parse(src.checked)))}</span>` : ''}</div>
+      <div class="sub"><span class="w6">${esc(src.name || (src.set ? 'Family calendar' : 'No calendar linked'))}</span><span class="t1 c3 ell">${src.error ? esc(src.error) : sourceSub('calendar', src)}</span></div>
+      ${src.checked ? `<span class="t1 c3">Checked ${timeFull(wall(Date.parse(src.checked)))}</span>` : ''}${unlinkBtn('calendar', src)}</div>
     <span class="eyebrow sw-l">${src.set ? 'Switch to another calendar' : 'Connect a calendar'}</span>
     <div id="steps-calendar">${stepsHtml('calendar')}</div>
     ${undoNote('calendar')}
@@ -106,19 +142,20 @@ function calendarPanel() {
 function photosPanel() {
   const src = S.state.sources.photos;
   const thumbs = S.state.photos.slice(0, 3).map((p) => `<img src="${esc(p.t)}" alt="">`).join('');
-  return `<div class="panel twin"><div class="ph"><span class="h3">Photos</span><span class="ph-end">${sourceStatus(src)}</span></div>
-    <div class="well cur">${thumbs ? `<div class="thumbs">${thumbs}</div>` : `<span class="cur-i">${icon('photos')}</span>`}
-      <div class="sub"><span class="w6">${esc(src.name || (src.set ? 'Shared album' : 'No album yet'))}</span><span class="t1 c3 ell">${src.error ? esc(src.error) : sourceSub('photos', src)}</span></div>
-      <button class="btn btn--sm" data-act="album">${src.set ? 'Switch album' : 'Connect'}</button></div></div>`;
+  return `<div class="panel twin"><div class="ph"><span class="h3">Photos</span><span class="ph-end">${sourceStatus('photos', src)}</span></div>
+    <div class="well cur">${thumbs && src.set ? `<div class="thumbs">${thumbs}</div>` : `<span class="cur-i">${icon('photos')}</span>`}
+      <div class="sub"><span class="w6">${esc(src.name || (src.set ? 'Shared album' : 'No album linked'))}</span><span class="t1 c3 ell">${src.error ? esc(src.error) : sourceSub('photos', src)}</span></div>
+      <button class="btn btn--sm" data-act="album">${src.set ? 'Switch album' : 'Connect'}</button>${unlinkBtn('photos', src)}</div></div>`;
 }
 
 function startPairing(kind) {
   pairs[kind]?.stop();
-  flow[kind] = { typing: false, error: '' };
+  flow[kind] = fresh();
   pairs[kind] = pairing(kind, (p) => {
     // A link that didn't work: say why and offer a fresh code straight away.
     if (p.status === 'error') { flow[kind].error = p.error || 'That link didn’t work.'; p.start(); return; }
-    if (p.status === 'found') flow[kind].typing = false;
+    if (p.status === 'found' || p.status === 'checking') flow[kind].typing = false;
+    if (p.status === 'checking') ticking();
     drawSteps(kind);
   });
   pairs[kind].start();
@@ -130,8 +167,32 @@ function stopPairing(kind) {
 }
 
 // The calendar's steps are in the view; the album's are in a sheet.
+const stepsEl = (kind) => (kind === 'calendar' ? root : document.getElementById('sheet'))?.querySelector(`#steps-${kind}`);
+
+// Once a second while a link is being checked: only the seconds, the message and the bar change.
+let ticker = 0;
+function ticking() {
+  if (ticker) return;
+  ticker = setInterval(() => {
+    let any = false;
+    for (const kind of ['calendar', 'photos']) {
+      const p = pairs[kind];
+      const el = p?.status === 'checking' && stepsEl(kind);
+      if (!el) continue;
+      any = true;
+      const s = checkSecs(p);
+      const set = (sel, text) => { const x = el.querySelector(sel); if (x && x.textContent !== text) x.textContent = text; };
+      set('.chk-s', `${s} s`);
+      set('.chk-m', checkMsg(kind, p, s));
+      const bar = el.querySelector('.chk-bar i');
+      if (bar) bar.style.transform = `scaleX(${checkFill(kind, s).toFixed(3)})`;
+    }
+    if (!any) { clearInterval(ticker); ticker = 0; }
+  }, 1000);
+}
+
 function drawSteps(kind) {
-  const el = (kind === 'calendar' ? root : document.getElementById('sheet'))?.querySelector(`#steps-${kind}`);
+  const el = stepsEl(kind);
   if (el) el.innerHTML = stepsHtml(kind);
   const form = el?.querySelector('form.type');
   if (!form) return;
@@ -141,7 +202,7 @@ function drawSteps(kind) {
 
 // The album's steps, in a sheet so the left column keeps its shape.
 function albumSheet() {
-  sheet('Switch album', '<div class="src-sheet" id="steps-photos"></div>', {
+  sheet(S.state.sources.photos.set ? 'Switch album' : 'Connect an album', `<div class="src-sheet" id="steps-photos"></div>${undoNote('photos')}`, {
     wide: true,
     onAct: (name, t) => act(name, t),
     onClose: () => stopPairing('photos'),
@@ -150,20 +211,80 @@ function albumSheet() {
   drawSteps('photos');
 }
 
+// Both sources switch the same way. The button says it's working until the server answers, and the answer is the
+// state with the new source in it, so Settings, Home and the Calendar all show the same thing. If the answer is lost,
+// the screen asks for the state and looks for this pairing's code before saying it didn't work: the switch may well
+// have been saved. Tapping again is safe; the same link isn't switched twice.
 async function useSource(kind) {
   const p = pairs[kind];
-  const from = S.state.sources[kind].name;
+  const f = flow[kind];
+  if (!p?.code || f.using) return;
+  const from = S.state.sources[kind].set ? S.state.sources[kind].name : '';
+  Object.assign(f, { using: true, useError: '' });
+  drawSteps(kind);
+  let st = null;
+  let failed = null;
   try {
-    setState(await api('source/use', { body: { code: p.code } }));
-  } catch {
-    toast('Couldn’t switch. Send the link again.');
-    return startPairing(kind);
+    st = await api('source/use', { body: { code: p.code }, timeout: 45000 });
+  } catch (err) {
+    failed = err;
+    try {
+      const now = await api('state', { timeout: 20000 });
+      if (now.sources?.[kind]?.code === p.code) st = now;
+      else setState(now);
+    } catch { /* still offline: say so below */ }
   }
-  const to = S.state.sources[kind].name;
+  if (pairs[kind] !== p) return;
+  f.using = false;
+  if (!st) {
+    if (failed?.status === 400) {
+      startPairing(kind);
+      flow[kind].error = 'That link has run out.';
+      return drawSteps(kind);
+    }
+    f.useError = 'Couldn’t switch. Check the internet connection, then tap again.';
+    return drawSteps(kind);
+  }
+  setState(st);
+  const src = S.state.sources[kind];
   if (kind === 'photos') closeSheet();
   else startPairing(kind);
   draw();
-  toast(`Switched to ${to}`, from ? { action: 'Undo', onAction: () => undo(kind) } : {});
+  const loading = src.loading ? (kind === 'photos' ? ' Its photos are loading.' : ' Its events are loading.') : '';
+  toast(`Switched to ${src.name || KIND[kind].noun}.${loading}`, from && from !== src.name ? { action: 'Undo', onAction: () => undo(kind) } : {});
+}
+
+// Unlink: the same for both. The screen stops using the link (even one set up in Vercel), and keeps it for
+// 7 days so it can be switched back.
+function unlinkSheet(kind) {
+  const k = KIND[kind];
+  const src = S.state.sources[kind];
+  const name = src.name || (kind === 'photos' ? 'the shared album' : 'the calendar');
+  const html = (busy, err = '') => `<p class="t2 c2">The screen stops showing ${kind === 'photos' ? 'photos from' : 'events from'} <b>${esc(name)}</b>. You can switch back to it for 7 days.</p>
+    ${err ? `<p class="sheet-err">${esc(err)}</p>` : ''}
+    <div class="sheet-act"><button class="btn btn--soft" data-sheet="keep"${busy ? ' disabled' : ''}>Keep it</button>
+      <button class="btn btn--ink" data-sheet="unlink"${busy ? ' disabled aria-busy="true"' : ''}>${busy ? `${icon('timer')}Unlinking…` : `Unlink ${k.noun}`}</button></div>`;
+  let busy = false;
+  const box = sheet(`Unlink this ${k.noun}?`, `<div id="unlink-b">${html(false)}</div>`, {
+    onAct: async (name) => {
+      if (busy) return;
+      if (name === 'keep') return closeSheet();
+      if (name !== 'unlink') return;
+      busy = true;
+      const el = box.querySelector('#unlink-b');
+      el.innerHTML = html(true);
+      try {
+        setState(await api('source/unlink', { body: { kind }, timeout: 30000 }));
+      } catch {
+        busy = false;
+        el.innerHTML = html(false, 'Couldn’t unlink it. Check the internet connection, then try again.');
+        return;
+      }
+      closeSheet();
+      draw();
+      toast(`Unlinked ${src.name || k.noun}`, S.state.sources[kind].previous ? { action: 'Undo', onAction: () => undo(kind) } : {});
+    },
+  });
 }
 
 async function undo(kind) {
@@ -413,7 +534,8 @@ async function act(name, t) {
   if (name === 'type') { flow[kind].typing = true; return drawSteps(kind); }
   if (name === 'again') { startPairing(kind); return drawSteps(kind); }
   if (name === 'use') return useSource(kind);
-  if (name === 'undo') return undo(kind);
+  if (name === 'undo') { if (kind === 'photos') closeSheet(); return undo(kind); }
+  if (name === 'unlink') return unlinkSheet(kind);
   if (name === 'album') return albumSheet();
   if (name === 'mode') return save('appearance', { mode: t.dataset.v });
   if (name === 'set') {
@@ -456,6 +578,7 @@ export default {
     root = null;
   },
   // Someone typing a link, or changing settings on a phone, shouldn't be sent back to Home halfway through.
-  keepAwake: () => flow.calendar.typing || flow.photos.typing || phone?.status === 'claimed',
+  // Nor while a link is being checked or switched to: going Home would close the steps and lose the answer.
+  keepAwake: () => ['calendar', 'photos'].some((k) => flow[k].typing || flow[k].using || pairs[k]?.status === 'checking') || phone?.status === 'claimed',
   act,
 };

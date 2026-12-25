@@ -119,6 +119,37 @@ export function setState(st) {
   applyLook();
   const typing = document.activeElement && root?.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
   if (!typing) render();
+  albumPhotos(st.sources?.photos);
+}
+
+// The shared album's photos come from a call of their own (album/load), never with the state: iCloud can take most
+// of a minute over a big album. Whenever a state says they're due, this asks in the background (at most every
+// 5 minutes for the same album, at once for a newly linked one), then fetches the state again if they changed.
+// Each call does one slow thing, so a big album that needs listing again takes two.
+let albumBusy = false;
+let albumAsked = { at: 0, src: '' };
+async function albumPhotos(src) {
+  if (!src?.set || !src.due || albumBusy) return;
+  const which = `${src.masked}|${src.code}`;
+  if (which === albumAsked.src && Date.now() - albumAsked.at < 5 * 60000) return;
+  albumBusy = true;
+  albumAsked = { at: Date.now(), src: which };
+  let changed = false;
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await api('album/load', { method: 'POST' });
+      changed = !!r.changed;
+      if (!r.more) break;
+    }
+    if (changed) {
+      albumBusy = false;
+      return setState(await api('state'));
+    }
+  } catch {
+    // The next state tries again.
+  } finally {
+    albumBusy = false;
+  }
 }
 
 export function tickView() {

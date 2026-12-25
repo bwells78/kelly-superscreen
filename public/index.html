@@ -30,6 +30,7 @@
   <div class="notepad" id="notepad"></div>
   <div class="sheet" id="sheet"></div>
   <div class="toast" id="toast"></div>
+  <div class="boot" id="boot"><p class="t3 c3">Loading…</p></div>
   <div class="setup" id="setup" hidden>
     <h1 class="t5 w6">Almost there</h1>
     <p class="t2 c2">Open this page with its <b>?k=</b> link once to connect it.</p>
@@ -39,7 +40,9 @@
     function fit() { document.body.style.zoom = Math.min(innerWidth / 1920, innerHeight / 1080); }
     addEventListener('resize', fit); fit();
   </script>
-  <script>setTimeout(function () { if (!window.FRAME_READY) location.reload(); }, 15000);</script>
+  <!-- Reloads only if the app never started (a script that failed to load). A slow first answer from the server is
+       handled by app.js, which keeps trying; reloading then would only start the wait again. -->
+  <script>setTimeout(function () { if (!window.FRAME_STARTED) location.reload(); }, 15000);</script>
   <script src="/vendor/motion-mini-15.0.3.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>

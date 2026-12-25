@@ -5,13 +5,21 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const pad = (n) => String(n).padStart(2, '0');
 
-export async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(`/api/${path}`, {
-    method: body ? 'POST' : method,
-    headers: { Authorization: `Bearer ${token()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
+export async function api(path, { method = 'GET', body, timeout = 0 } = {}) {
+  const ctl = timeout ? new AbortController() : null;
+  const timer = ctl && setTimeout(() => ctl.abort(), timeout);
+  let res, data;
+  try {
+    res = await fetch(`/api/${path}`, {
+      method: body ? 'POST' : method,
+      headers: { Authorization: `Bearer ${token()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctl?.signal,
+    });
+    data = await res.json().catch(() => ({}));
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.status = res.status;

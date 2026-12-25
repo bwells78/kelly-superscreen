@@ -62,6 +62,8 @@
 
 .setup { position: absolute; inset: 0; z-index: 50; background: var(--canvas-b); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-4); }
 .setup[hidden] { display: none; }
+.boot { position: absolute; left: var(--rail); right: 0; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.boot[hidden] { display: none; }
 
 /* Sending from a phone: the QR code block from Settings, also used in sheets. */
 .send { display: grid; grid-template-columns: 144px minmax(0, 1fr); column-gap: var(--sp-5); align-items: center; }

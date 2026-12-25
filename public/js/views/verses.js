@@ -207,7 +207,8 @@ function phoneSheet() {
     const qr = wait ? '<div class="qr wait"></div>' : `<div class="qr">${qrSvg(x.url)}</div>`;
     const msg = x.status === 'expired' ? 'This code ran out. Tap New code for another.'
       : x.status === 'offline' ? 'Couldn’t reach the internet. Try again in a minute.'
-        : x.status === 'error' ? esc(x.error) : 'It opens a page with one box. Type the reference there and it shows up here.';
+        : x.status === 'error' ? esc(x.error)
+          : x.status === 'checking' ? `Got it from ${esc(x.device || 'a phone')}. Looking it up…` : 'It opens a page with one box. Type the reference there and it shows up here.';
     return `<div class="send">${qr}<div class="sub"><span class="t3 w6">Point a phone camera at this code</span><span class="c2">${msg}</span>
       ${x.code && x.status === 'waiting' ? `<span class="code t1 c3">The phone shows this screen’s code <b class="t2 tn">${spaced(x.code)}</b></span>` : ''}</div></div>
       ${x.status === 'expired' || x.status === 'error' || x.status === 'offline' ? '<div class="sheet-act"><button class="btn btn--ink" data-sheet="again">New code</button></div>' : ''}`;

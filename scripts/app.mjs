@@ -153,8 +153,8 @@ const weather = () => {
 // ── settings, sources, verses ───────────────────────────────
 let settings = defaults();
 const sources = {
-  calendar: { set: true, from: 'env', name: 'Ben’s test calendar', masked: 'link ending 7Qk2', previous: null, ok: true, checked: dayAt(0, 15, 30).toISOString(), error: '' },
-  photos: { set: true, from: 'env', name: 'Katelyn & Ava', masked: 'link ending x9Rt', previous: null, ok: true, checked: dayAt(0, 14, 10).toISOString(), error: '', count: 248 },
+  calendar: { set: true, from: 'env', name: 'Ben’s test calendar', masked: 'link ending 7Qk2', previous: null, ok: true, checked: dayAt(0, 15, 30).toISOString(), error: '', code: '', loading: false },
+  photos: { set: true, from: 'env', name: 'Katelyn & Ava', masked: 'link ending x9Rt', previous: null, ok: true, checked: dayAt(0, 14, 10).toISOString(), error: '', count: 248, code: '', loading: false, due: false },
 };
 const BIRTHDAYS = [
   { name: 'Mimi', month: 12, day: 31, year: 1956 }, { name: 'Buddy', month: 2, day: 12, year: 1979 }, { name: 'Ava', month: 4, day: 9, year: 2014 },
@@ -180,11 +180,11 @@ const state = () => {
     version: 'dev', today, tz: settings.general.place.tz,
     people: cfg.PEOPLE,
     settings, sources, translations: Object.entries(TRANSLATIONS).map(([id, t]) => ({ id, ...t })),
-    events: eventsBetween(current.events, addDays(today, -1), addDays(today, 15)),
+    events: sources.calendar.set ? eventsBetween(current.events, addDays(today, -1), addDays(today, 15)) : [],
     weather: weather(), note,
     countdowns: buildCountdowns(today, { birthdays: BIRTHDAYS, countdowns: settings.countdowns }),
     birthdays: BIRTHDAYS,
-    photos, flags,
+    photos: sources.photos.set && !sources.photos.loading ? photos : [], flags,
     verse: { ...v, fav: verseFavs.includes(v.ref) },
   };
 };
@@ -235,8 +235,25 @@ const pairStatus = (code) => {
   if (!p || p.expires < Date.now()) return { status: 'expired' };
   if (!p.value) return { status: 'waiting', expires: new Date(p.expires).toISOString() };
   if (p.kind === 'settings') return { status: p.ended ? 'ended' : 'claimed', kind: p.kind, device: p.device, submitted: p.submitted, changed: p.changed || '' };
+  if (!p.preview) return { status: 'checking', kind: p.kind, device: p.device, submitted: p.submitted };
   return { status: p.preview.ok ? 'found' : 'error', kind: p.kind, device: p.device, submitted: p.submitted, preview: p.preview };
 };
+// How long the pretend check takes, like iCloud listing a big album (CHECK_SECONDS=50 npm run app for the worst case).
+const CHECK_MS = { photos: (Number(process.env.CHECK_SECONDS) || 12) * 1000, calendar: 2500, verse: 600 };
+// How long album/load takes to fetch a newly linked album's photos.
+const ALBUM_MS = (Number(process.env.ALBUM_SECONDS) || 6) * 1000;
+// LOST_ANSWER=1: the first "Use this" saves the switch but its answer is lost (as a function timing out would),
+// to see the screen check the state before saying anything.
+let loseAnswer = !!process.env.LOST_ANSWER;
+// A source as it stands, to switch back to.
+const snapshot = (kind) => ({ ...sources[kind], previous: null, until: new Date(Date.now() + 7 * DAY).toISOString(), events: kind === 'calendar' ? current : null });
+function restore(kind, back) {
+  const { until, events, ...was } = back;
+  const prev = sources[kind].set ? snapshot(kind) : null;
+  Object.assign(sources[kind], was, { previous: prev });
+  if (kind === 'calendar' && events) current = events;
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── server ─────────────────────────────────────────────────
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', mp3: 'audio/mpeg', png: 'image/png', jpg: 'image/jpeg', ico: 'image/x-icon' };
@@ -275,6 +292,21 @@ http.createServer(async (req, res) => {
       return json({ code, expires: new Date(pairs[code].expires).toISOString(), url: `http://${req.headers.host}/${body.kind === 'settings' ? 'phone' : 'pair'}?c=${code}` });
     }
     if (p === 'pair/status') return json(pairStatus(url.searchParams.get('c')));
+    if (p === 'album/load') {
+      const s = sources.photos;
+      if (!s.set || !s.due) return json({ changed: false });
+      await wait(ALBUM_MS);
+      Object.assign(s, { due: false, loading: false, ok: true, checked: new Date().toISOString() });
+      return json({ changed: true });
+    }
+    if (p === 'pair/check') {
+      const x = pairs[String(body.code || '').toUpperCase()];
+      if (x?.value && !x.preview) {
+        await wait(CHECK_MS[x.kind] || 0);
+        x.preview = samplePreview(x.kind, x.value);
+      }
+      return json(pairStatus(String(body.code || '').toUpperCase()));
+    }
     if (p === 'pair/info') {
       const x = pairs[(url.searchParams.get('c') || '').toUpperCase()];
       return json(!x || x.expires < Date.now() ? { ok: false, reason: 'expired' } : x.value ? { ok: false, reason: 'used', kind: x.kind } : { ok: true, kind: x.kind });
@@ -288,26 +320,32 @@ http.createServer(async (req, res) => {
       try { x.value = checkValue(x.kind, body.value); } catch (err) { return typed ? json({ status: 'error', preview: { ok: false, error: err.message } }) : json({ error: err.message }, 400); }
       x.device = typed ? 'this screen' : deviceName(req.headers['user-agent']);
       x.submitted = new Date().toISOString();
-      x.preview = samplePreview(x.kind, x.value);
       return json(typed ? { code, ...pairStatus(code) } : { kind: x.kind });
     }
     if (p === 'source/use') {
       const x = pairs[body.code];
       if (!x?.preview?.ok) return json({ error: 'Send the link again.' }, 400);
+      await wait(x.kind === 'photos' ? 1500 : 800);
       const s = sources[x.kind];
-      s.previous = { name: s.name, masked: s.masked, count: s.count, until: new Date(Date.now() + 7 * DAY).toISOString() };
-      if (x.kind === 'calendar') { previous = current; current = NEW_CAL; }
-      Object.assign(s, { name: x.preview.name, masked: maskLink(x.value), from: 'screen', checked: new Date().toISOString(), ...(x.kind === 'photos' ? { count: x.preview.count } : {}) });
-      delete pairs[body.code];
+      if (s.code !== body.code) {
+        const prev = s.set ? snapshot(x.kind) : s.previous;
+        if (x.kind === 'calendar') current = NEW_CAL;
+        Object.assign(s, { set: true, name: x.preview.name, masked: maskLink(x.value), from: 'screen', code: body.code, previous: prev, checked: new Date().toISOString(), ok: true, error: '',
+          ...(x.kind === 'photos' ? { count: x.preview.count, loading: true, due: true } : {}) });
+      }
+      if (loseAnswer) { loseAnswer = false; return json({ error: 'FUNCTION_INVOCATION_TIMEOUT' }, 504); }
+      return json(state());
+    }
+    if (p === 'source/unlink') {
+      const s = sources[body.kind];
+      if (!s) return json({ error: 'bad kind' }, 400);
+      if (s.set) Object.assign(s, { set: false, from: 'none', name: '', masked: '', code: '', loading: false, due: false, count: 0, previous: snapshot(body.kind) });
       return json(state());
     }
     if (p === 'source/undo') {
       const s = sources[body.kind];
       if (!s?.previous) return json({ error: 'Nothing to switch back to.' }, 400);
-      const back = s.previous;
-      s.previous = { name: s.name, masked: s.masked, count: s.count, until: new Date(Date.now() + 7 * DAY).toISOString() };
-      Object.assign(s, { name: back.name, masked: back.masked, ...(back.count ? { count: back.count } : {}) });
-      if (body.kind === 'calendar' && previous) [current, previous] = [previous, current];
+      restore(body.kind, s.previous);
       return json(state());
     }
 

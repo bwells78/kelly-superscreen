@@ -6,11 +6,11 @@ import { verseFor, builtInText, normalizeRef, TRANSLATIONS, DEFAULT_TRANSLATION 
 import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdowns.js';
 import { holidayOn, upcomingHolidays } from '../public/js/holidays.js';
 import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
-import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams } from '../lib/photos.js';
+import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams, loadAlbum, legacyList, legacyPhotos, relistAlbum, sameList, isLegacyAlbum, ICLOUD_BUDGET } from '../lib/photos.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
 import { keyFrom } from '../public/shared.js';
-import { withDefaults } from '../lib/settings.js';
+import { withDefaults, sourceUrl, sourceInfo } from '../lib/settings.js';
 
 const NOW = Date.parse('2026-12-23T20:00:00Z');
 const ICS = [
@@ -75,6 +75,102 @@ test('shared album links parse legacy and CloudKit forms', () => {
   const longTok = 'Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2Mm3Nn4Oo5Pp6Qq7Rr8Ss9Tt0Uu1Vv2Ww3';
   assert.ok(usesLegacySharedStreams(`https://www.icloud.com/sharedalbum/#${longTok}`, longTok));
   assert.ok(!usesLegacySharedStreams('https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t', '08cAbCdEfGhIjKlMnOp-QrS_t'));
+});
+
+// A pretend iCloud sharedstreams server for a big legacy album (made-up token, no real album).
+const FAKE_ALBUM = 'https://www.icloud.com/sharedalbum/#B0zFAKEALBUM01';
+function fakeStream(n, { name = 'Big album' } = {}) {
+  const photos = Array.from({ length: n }, (_, i) => ({
+    photoGuid: `g${i}`, dateCreated: new Date(Date.UTC(2020, 0, 1) + i * 3600000).toISOString(), contributorFirstName: 'Ann',
+    derivatives: { 342: { checksum: `t${i}`, width: '342', height: '256' }, 2048: { checksum: `f${i}`, width: '2048', height: '1536' } },
+  }));
+  photos.push({ photoGuid: 'vid', mediaAssetType: 'video', derivatives: { 1: { checksum: 'v', width: '640', height: '360' } } });
+  return { streamName: name, streamCtag: 'c1', photos };
+}
+function fakeICloud({ photos = 1200, hang = false } = {}) {
+  const calls = [];
+  const fetch = async (url, { body, signal }) => {
+    const path = url.split('/').pop();
+    const req = JSON.parse(body);
+    calls.push({ path, req });
+    if (hang) {
+      // AbortSignal.timeout doesn't keep Node running by itself; a request in flight would.
+      const alive = setTimeout(() => {}, 60000);
+      return new Promise((_, reject) => signal.addEventListener('abort', () => { clearTimeout(alive); reject(signal.reason); }));
+    }
+    const reply = (data) => new Response(JSON.stringify(data), { status: 200 });
+    if (path === 'webstream') return reply(fakeStream(photos));
+    const items = {};
+    for (const g of req.photoGuids) {
+      const i = g.slice(1);
+      for (const c of [`t${i}`, `f${i}`]) items[c] = { url_location: 'cvws.icloud-content.com', url_path: `/${c}.jpg`, url_expiry: '2026-12-25T01:00:00Z' };
+    }
+    return reply({ items, locations: { 'cvws.icloud-content.com': { scheme: 'https', hosts: ['cvws.icloud-content.com'] } } });
+  };
+  return { calls, fetch };
+}
+async function withFetch(fake, fn) {
+  const real = globalThis.fetch;
+  globalThis.fetch = fake.fetch;
+  try { return await fn(); } finally { globalThis.fetch = real; }
+}
+
+test('a big legacy album: the check keeps its list, so using it only asks for image addresses', async () => {
+  const icloud = fakeICloud({ photos: 1200 });
+  const kept = [];
+  const preview = await withFetch(icloud, () => loadAlbum(FAKE_ALBUM, { preview: true, onList: (l) => kept.push(l) }));
+  assert.equal(preview.count, 1200);
+  assert.equal(preview.photos.length, 3);
+  assert.equal(preview.photos[0].id, 'g1199', 'newest first');
+  assert.deepEqual(icloud.calls.map((c) => c.path), ['webstream', 'webasseturls']);
+  assert.equal(icloud.calls[1].req.photoGuids.length, 3);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].items.length, 1200, 'videos are left out');
+
+  // "Use this album" right after: no second webstream, and the addresses come in a few big batches.
+  const use = fakeICloud({ photos: 1200 });
+  const album = await withFetch(use, () => loadAlbum(FAKE_ALBUM, { list: kept[0], onList: () => assert.fail('list unchanged') }));
+  assert.deepEqual(use.calls.map((c) => c.path), ['webasseturls', 'webasseturls', 'webasseturls']);
+  assert.ok(use.calls.every((c) => c.req.photoGuids.length <= 500));
+  assert.equal(album.photos.length, 1200);
+  assert.equal(album.name, 'Big album');
+  assert.deepEqual(Object.keys(album.photos[0]).sort(), ['by', 'd', 'h', 'id', 't', 'u', 'w']);
+  assert.equal(album.photos[0].u, 'https://cvws.icloud-content.com/f1199.jpg');
+  assert.equal(album.photos[0].t, 'https://cvws.icloud-content.com/t1199.jpg');
+});
+
+test('a legacy album is listed again only when the screen asks, whole, and an empty answer keeps the photos', async () => {
+  const old = { ...legacyList(fakeStream(5), 'p99-sharedstreams.icloud.com'), at: Date.now() - 3600000 };
+  // A refresh never lists the album: it only asks for addresses, or says the photos are still loading.
+  const none = fakeICloud();
+  await assert.rejects(withFetch(none, () => loadAlbum(FAKE_ALBUM, {})), (err) => err.slow === true);
+  assert.equal(none.calls.length, 0);
+  const refresh = fakeICloud({ photos: 5 });
+  assert.equal((await withFetch(refresh, () => loadAlbum(FAKE_ALBUM, { list: old }))).photos.length, 5);
+  assert.deepEqual(refresh.calls.map((c) => c.path), ['webasseturls']);
+
+  assert.ok(isLegacyAlbum(FAKE_ALBUM));
+  assert.ok(!isLegacyAlbum('https://photos.icloud.com/shared/album/08cAbCdEfGhIjKlMnOp-QrS_t'));
+  const changed = fakeICloud({ photos: 8 });
+  const list = await withFetch(changed, () => relistAlbum(FAKE_ALBUM, old));
+  assert.equal(list.items.length, 8);
+  assert.ok(!sameList(list, old));
+  assert.ok(sameList(list, { ...list, at: 0 }));
+  // Sending the last streamCtag makes iCloud answer later whole-list requests with no photos, so it never is.
+  assert.equal(changed.calls[0].req.streamCtag, null);
+
+  const empty = fakeICloud({ photos: 0 });
+  assert.equal(await withFetch(empty, () => relistAlbum(FAKE_ALBUM, old)), old);
+});
+
+test('checking an album gives up before the function’s time limit, with an error worth retrying', async () => {
+  const slow = fakeICloud({ hang: true });
+  const started = Date.now();
+  await assert.rejects(withFetch(slow, () => loadAlbum(FAKE_ALBUM, { preview: true, deadline: Date.now() + 1500 })), (err) => err.slow === true && /slow/.test(err.message));
+  assert.ok(Date.now() - started < 3000);
+  assert.ok(ICLOUD_BUDGET < 60000);
+  const photos = legacyPhotos(legacyList(fakeStream(2), 'h').items, {}).photos;
+  assert.equal(photos.length, 0, 'a photo without an address is left out');
 });
 
 test('pairing only accepts the right kind of link', () => {
@@ -261,4 +357,30 @@ test('saved settings sit over the defaults, and a field from an older version is
   assert.equal(s.general.place.name, 'Marietta, Georgia');
   assert.ok(s.general.place.tz, 'the rest of the place comes from the defaults');
   assert.deepEqual(withDefaults({}).appearance, { mode: 'auto' });
+});
+
+test('a source switched or unlinked on the screen: what it uses and what Settings is told', () => {
+  const env = process.env.CALENDAR_URL;
+  process.env.CALENDAR_URL = 'https://example.com/env-calendar.ics';
+  try {
+    const until = new Date(Date.now() + 86400000).toISOString();
+    assert.equal(sourceUrl({}, 'calendar'), 'https://example.com/env-calendar.ics');
+    assert.equal(sourceInfo({}, 'calendar').from, 'env');
+
+    const switched = { calendar_source: { url: 'https://example.com/new.ics', name: 'New', code: 'ABC234', previous: { url: 'x', name: 'Old', until } } };
+    const on = sourceInfo(switched, 'calendar');
+    assert.equal(sourceUrl(switched, 'calendar'), 'https://example.com/new.ics');
+    assert.deepEqual([on.set, on.from, on.name, on.code, on.previous.name], [true, 'screen', 'New', 'ABC234', 'Old']);
+    assert.ok(!JSON.stringify(on).includes('example.com'), 'only the masked link reaches the screen');
+
+    // Unlinked: nothing is used, not even the env var's link, and it can be switched back.
+    const off = { calendar_source: { off: true, previous: { url: 'https://example.com/new.ics', name: 'New', until } } };
+    const info = sourceInfo(off, 'calendar');
+    assert.equal(sourceUrl(off, 'calendar'), '');
+    assert.deepEqual([info.set, info.from, info.name, info.code, info.masked, info.previous.name], [false, 'none', '', '', maskLink(''), 'New']);
+    assert.ok(!JSON.stringify(info).includes('example.com'));
+  } finally {
+    if (env === undefined) delete process.env.CALENDAR_URL;
+    else process.env.CALENDAR_URL = env;
+  }
 });

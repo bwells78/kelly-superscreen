@@ -11,7 +11,7 @@ const COPY = {
     title: 'Send your shared album link',
     help: 'In the <b>Photos</b> app, open the shared album, tap the <b>people</b> button, turn on <b>Public Website</b>, then tap <b>Share Link</b> and <b>Copy</b>. Paste it here.',
     placeholder: 'https://www.icloud.com/sharedalbum/#…',
-    done: 'Look at the screen. It shows the album it found, and nothing changes until someone taps Use this album.',
+    done: 'Look at the screen. It checks the album (a big one can take about a minute), then shows what it found. Nothing changes until someone taps Use this album.',
   },
   verse: {
     title: 'Send a verse',

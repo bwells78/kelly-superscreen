@@ -46,11 +46,12 @@ function lookPanel() {
 
 function sourcesPanel() {
   const { calendar: c, photos: p } = M.state.sources;
-  const tag = (x) => (!x.set ? '<span class="tag">Not connected</span>' : x.ok ? `<span class="tag ok">${icon('check')}Connected</span>` : '<span class="tag accent">Can’t reach it</span>');
+  const tag = (x) => (!x.set ? '<span class="tag">Not connected</span>' : x.ok ? `<span class="tag ok">${icon('check')}Connected</span>`
+    : x.loading ? `<span class="tag">Loading ${x === p ? 'photos' : 'events'}</span>` : '<span class="tag accent">Can’t reach it</span>');
   return `<section class="panel list"><div class="ph ph--list"><span class="h3">Connected</span></div>
     <div class="row"><span class="sub"><span class="w5 ell">Calendar</span><span class="t1 c3 ell">${esc(c.name || (c.set ? c.masked : 'No calendar yet'))}</span></span><span class="end">${tag(c)}</span></div>
     <div class="row"><span class="sub"><span class="w5 ell">Photo album</span><span class="t1 c3 ell">${esc(p.name || (p.set ? p.masked : 'No album yet'))}${p.set && p.count ? ` · ${plural(p.count, 'photo')}` : ''}</span></span><span class="end">${tag(p)}</span></div>
-    <div class="note">To change either, open Settings on the screen.</div></section>`;
+    <div class="note">To change or unlink either, open Settings on the screen.</div></section>`;
 }
 
 const thisPhone = () => `<section class="panel list"><div class="ph ph--list"><span class="h3">This phone</span></div>

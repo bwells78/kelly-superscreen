@@ -1,5 +1,6 @@
 // The wall screen: rail, views, and the loops that keep it current.
-// The database is only touched by the state refresh (every 15 minutes, hourly in quiet hours) and by taps.
+// The database is only touched by the state refresh (every 15 minutes, hourly in quiet hours), by loading the shared
+// album's photos when they're due (every 40 minutes or so, see albumPhotos in core.js) and by taps.
 import { token } from '/shared.js';
 import { installSprite, icon } from './icons.js';
 import { api, wall } from './util.js';
@@ -23,21 +24,37 @@ document.getElementById('rail').innerHTML = NAV.map(navItem).join('') + '<div cl
 register({ home, calendar, photos, verses, weather, settings });
 mount(document.querySelector('.view'));
 
+window.FRAME_STARTED = true;
+
+// Until the first state arrives the view area says what's happening, so the screen is never just the rail.
+const boot = document.getElementById('boot');
+const booting = (text) => { if (!S.state) { boot.hidden = false; boot.querySelector('p').textContent = text; } };
+
 let lastLoad = 0;
+let tries = 0;
+let followed = false;
 async function load() {
   lastLoad = Date.now();
   try {
-    const state = await api('state');
+    const state = await api('state', { timeout: 30000 });
     // ?view=weather opens a view first (handy for previews).
     const start = new URLSearchParams(location.search).get('view');
     if (!S.state && start) go(start);
     setState(state);
+    boot.hidden = true;
+    tries = 0;
+    // The calendar took too long to answer for this state: ask once more a minute later, not every minute.
+    if (state.sources?.calendar?.loading && !followed) { followed = true; setTimeout(load, MIN); }
+    else if (!state.sources?.calendar?.loading) followed = false;
     // The backdrop follows Home's photo from whichever view the screen is on.
     if (S.view !== 'home') backdropPhoto(homePhoto());
     window.FRAME_READY = true;
   } catch (err) {
-    if (err.status === 401) { document.getElementById('setup').hidden = false; window.FRAME_READY = true; }
-    else setTimeout(load, MIN);
+    if (err.status === 401) { boot.hidden = true; document.getElementById('setup').hidden = false; window.FRAME_READY = true; return; }
+    // The first try again comes quickly (a database waking up), then once a minute.
+    tries++;
+    booting(tries === 1 ? 'Still connecting…' : 'Couldn’t load the screen. Trying again every minute.');
+    setTimeout(load, tries === 1 ? 10000 : MIN);
   }
 }
 
@@ -97,5 +114,5 @@ setInterval(async () => {
   } catch {}
 }, 2 * MIN);
 
-if (!token()) { document.getElementById('setup').hidden = false; window.FRAME_READY = true; }
+if (!token()) { boot.hidden = true; document.getElementById('setup').hidden = false; window.FRAME_READY = true; }
 else load();
