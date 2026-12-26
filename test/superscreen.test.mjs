@@ -12,6 +12,7 @@ import { albumStep, albumInfo, albumPage, albumUrls, albumRefresh, albumKey, lis
 import { photoList } from '../public/js/photo-list.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
+import { quietStart, lookAt, nextChange, nextMode, lookLine } from '../public/js/look.js';
 import { keyFrom } from '../public/shared.js';
 import { withDefaults, sourceUrl, sourceInfo, linkedValue, unlinkedValue } from '../lib/settings.js';
 import { SCHEMA } from '../lib/db.js';
@@ -769,12 +770,114 @@ test('the phone site: the key out of a pasted household link', () => {
 
 test('saved settings sit over the defaults, and a field from an older version is left behind', () => {
   const s = withDefaults({ appearance: { theme: 'sage', mode: 'dark' }, screen: { dimPhotos: false }, general: { place: { name: 'Marietta, Georgia' } } });
-  assert.deepEqual(s.appearance, { mode: 'dark' });
+  assert.deepEqual(s.appearance, { mode: 'dark', at: 0 });
   assert.equal(s.screen.dimPhotos, false);
   assert.equal(s.screen.quietFrom, '21:30');
   assert.equal(s.general.place.name, 'Marietta, Georgia');
   assert.ok(s.general.place.tz, 'the rest of the place comes from the defaults');
-  assert.deepEqual(withDefaults({}).appearance, { mode: 'auto' });
+  assert.deepEqual(withDefaults({}).appearance, { mode: 'auto', at: 0 });
+});
+
+// ── light and dark (public/js/look.js) ──
+// Sunrise 7:40 AM and sunset 5:35 PM every day, quiet hours 9:30 PM to 6:00 AM, as in the demo.
+const sunOf = (ymd) => ({ rise: `${ymd}T07:40`, set: `${ymd}T17:35` });
+const lookOf = (mode, at = '') => ({ mode, at, quietFrom: '21:30', quietTo: '06:00', sun: sunOf });
+const hm12 = (w) => { const h = +w.slice(11, 13); return `${h % 12 || 12}:${w.slice(14, 16)} ${h < 12 ? 'AM' : 'PM'}`; };
+const plusMin = (w, m) => new Date(Date.parse(`${w}:00Z`) + m * 60000).toISOString().slice(0, 16);
+const EVE = '2026-12-24';
+const MORN = '2026-12-25';
+
+test('quiet hours: when the ones the screen is in began, across midnight and at both ends', () => {
+  assert.equal(quietStart(`${EVE}T21:29`, '21:30', '06:00'), '');
+  assert.equal(quietStart(`${EVE}T21:30`, '21:30', '06:00'), `${EVE}T21:30`);
+  assert.equal(quietStart(`${MORN}T00:00`, '21:30', '06:00'), `${EVE}T21:30`);
+  assert.equal(quietStart(`${MORN}T05:59`, '21:30', '06:00'), `${EVE}T21:30`);
+  assert.equal(quietStart(`${MORN}T06:00`, '21:30', '06:00'), '');
+  assert.equal(quietStart(`${EVE}T13:00`, '13:00', '15:00'), `${EVE}T13:00`, 'quiet hours within one day');
+  assert.equal(quietStart(`${EVE}T15:00`, '13:00', '15:00'), '');
+});
+
+test('left alone, each choice at midday, after sunset, in quiet hours and after them: quiet hours still go dark', () => {
+  const at = `${EVE}T09:00`; // picked that morning
+  const rows = [
+    [`${EVE}T12:00`, { light: false, auto: false, dark: true }],
+    [`${EVE}T19:00`, { light: false, auto: true, dark: true }],
+    [`${EVE}T21:29`, { light: false, auto: true, dark: true }],
+    [`${EVE}T21:30`, { light: true, auto: true, dark: true }],
+    [`${MORN}T03:00`, { light: true, auto: true, dark: true }],
+    [`${MORN}T05:59`, { light: true, auto: true, dark: true }],
+    [`${MORN}T06:00`, { light: false, auto: true, dark: true }],
+    [`${MORN}T08:00`, { light: false, auto: false, dark: true }],
+  ];
+  for (const [now, want] of rows) {
+    for (const mode of ['light', 'auto', 'dark']) {
+      assert.equal(lookAt(now, lookOf(mode, at)).dark, want[mode], `${mode} at ${now}`);
+      assert.equal(lookAt(now, lookOf(mode)).dark, want[mode], `${mode} at ${now}, never picked`);
+    }
+  }
+  assert.deepEqual(lookAt(`${MORN}T03:00`, lookOf('light', at)), { dark: true, quiet: true, held: false, night: true }, 'dims the photos, as before');
+});
+
+test('a choice made in quiet hours shows at once and holds until the next quiet hours begin', () => {
+  const light = lookOf('light', `${EVE}T22:00`);
+  for (const now of [`${EVE}T22:00`, `${EVE}T23:59`, `${MORN}T03:00`, `${MORN}T06:00`, `${MORN}T12:00`, `${MORN}T21:29`]) {
+    assert.equal(lookAt(now, light).dark, false, now);
+  }
+  assert.deepEqual(lookAt(`${MORN}T03:00`, light), { dark: false, quiet: true, held: true, night: true }, 'no dimmed photos while it is light');
+  assert.equal(lookAt(`${MORN}T21:30`, light).dark, true, 'the next quiet hours go dark');
+  assert.equal(lookAt(`${EVE}T21:30`, lookOf('light', `${EVE}T21:29`)).dark, true, 'picked a minute before they began');
+  assert.equal(lookAt(`${EVE}T21:30`, lookOf('light', `${EVE}T21:30`)).dark, false, 'picked in their first minute');
+  const auto = lookOf('auto', `${EVE}T22:00`);
+  assert.equal(lookAt(`${MORN}T06:00`, auto).dark, true, 'Auto: still night after quiet hours');
+  assert.equal(lookAt(`${MORN}T07:40`, auto).dark, false, 'Auto: light at sunrise');
+  assert.equal(lookAt(`${MORN}T17:35`, auto).dark, true, 'Auto: dark at sunset');
+});
+
+test('Home’s look button: a tap changes the screen at any hour, and from Auto it’s the look Auto isn’t showing', () => {
+  const taps = (now, mode, at = '', n = 3) => {
+    let o = lookOf(mode, at);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      o = { ...o, mode: nextMode(now, o), at: now };
+      out.push(`${o.mode}:${lookAt(now, o).dark ? 'dark' : 'light'}`);
+    }
+    return out;
+  };
+  assert.deepEqual(taps(`${EVE}T12:00`, 'auto'), ['dark:dark', 'light:light', 'auto:light']);
+  assert.deepEqual(taps(`${EVE}T19:00`, 'auto'), ['light:light', 'dark:dark', 'auto:dark']);
+  assert.deepEqual(taps(`${EVE}T22:00`, 'auto'), ['light:light', 'dark:dark', 'auto:dark']);
+  assert.deepEqual(taps(`${EVE}T22:00`, 'light', `${EVE}T09:00`), ['light:light', 'dark:dark', 'auto:dark'], 'Light that quiet hours made dark: Light again, picked now');
+  assert.deepEqual(taps(`${MORN}T06:30`, 'dark'), ['auto:dark', 'light:light', 'dark:dark']);
+});
+
+test('the message after a tap and the note in Settings say what the screen does, and until when', () => {
+  assert.equal(lookLine(`${EVE}T12:00`, lookOf('light', `${EVE}T12:00`), hm12), 'Light until quiet hours at 9:30 PM');
+  assert.equal(lookLine(`${EVE}T22:00`, lookOf('light', `${EVE}T22:00`), hm12), 'Light until quiet hours tomorrow at 9:30 PM');
+  assert.equal(lookLine(`${MORN}T01:00`, lookOf('light', `${MORN}T00:30`), hm12), 'Light until quiet hours at 9:30 PM');
+  assert.equal(lookLine(`${EVE}T22:00`, lookOf('light', `${EVE}T09:00`), hm12), 'Dark for quiet hours until 6:00 AM');
+  assert.equal(lookLine(`${EVE}T12:00`, lookOf('auto'), hm12), 'Auto: light until sunset at 5:35 PM');
+  assert.equal(lookLine(`${EVE}T19:00`, lookOf('auto'), hm12), 'Auto: dark until sunrise tomorrow at 7:40 AM');
+  assert.equal(lookLine(`${EVE}T22:00`, lookOf('dark'), hm12), 'Dark all day and night');
+  assert.deepEqual(nextChange(`${EVE}T22:00`, lookOf('dark')), null);
+
+  // Every half hour over two days, from every choice, picked earlier or never: the tap's message matches the screen,
+  // and the screen stays that way, minute by minute, until exactly the time it names.
+  for (let now = `${EVE}T00:00`; now < `${MORN}T23:59`; now = plusMin(now, 30)) {
+    for (const mode of ['light', 'auto', 'dark']) {
+      for (const at of ['', `${EVE}T09:00`]) {
+        const was = lookAt(now, lookOf(mode, at)).dark;
+        const o = { ...lookOf(mode, at), mode: nextMode(now, lookOf(mode, at)), at: now };
+        const dark = lookAt(now, o).dark;
+        const line = lookLine(now, o, hm12);
+        assert.equal(/^(Dark|Auto: dark)/.test(line), dark, `${line} at ${now}`);
+        if (o.mode !== 'auto') assert.notEqual(dark, was, `a tap to ${o.mode} at ${now} changes the screen`);
+        const c = nextChange(now, o);
+        if (!c) { assert.equal(o.mode, 'dark'); continue; }
+        for (let t = plusMin(now, 1); t < c.at; t = plusMin(t, 1)) assert.equal(lookAt(t, o).dark, dark, `${line}, at ${t}`);
+        assert.notEqual(lookAt(c.at, o).dark, dark, `${line}: changes at ${c.at}`);
+      }
+    }
+  }
 });
 
 test('a source switched or unlinked on the screen: what it uses, what Settings is told, and that the old link is gone', () => {

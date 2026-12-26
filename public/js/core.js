@@ -6,6 +6,7 @@ import { sunTimes } from './astro.js';
 import { play, halt, playing, motionLevel, EASE } from './motion.js';
 import { paintBackdrop, backdropSource } from './backdrop.js';
 import { photoList } from './photo-list.js';
+import { quietStart, lookAt } from './look.js';
 
 export const S = { state: null, view: 'home', arg: null, lastTouch: Date.now(), woke: 0 };
 const views = {};
@@ -120,6 +121,7 @@ export function setState(st, { local = false } = {}) {
   // again when the state names a set of photos we don't have.
   const fetched = album.sync(st.sources?.photos);
   st.photos = album.photos();
+  if (!local) for (const key in saving) st.settings[key] = S.state.settings[key];
   S.state = st;
   setLocale({ tz: st.settings.general.place.tz || st.tz, clock: st.settings.general.clock });
   applyLook();
@@ -263,45 +265,68 @@ export function sun(ymd = todayYmd()) {
   return { rise: t.rise ? wall(t.rise) : `${ymd}T07:00`, set: t.set ? wall(t.set) : `${ymd}T18:00` };
 }
 
-export function isNight() {
-  const now = wall();
-  const s = sun();
-  return now < s.rise || now >= s.set;
-}
-
 export function inQuietHours() {
   const { quietFrom, quietTo } = S.state.settings.screen;
-  const hm = wall().slice(11, 16);
-  return quietFrom < quietTo ? hm >= quietFrom && hm < quietTo : hm >= quietFrom || hm < quietTo;
+  return !!quietStart(wall(), quietFrom, quietTo);
+}
+
+// The choice as look.js wants it (see there for the rule), with `mode` and `at` changed if given.
+export function lookOpts({ mode, at } = {}) {
+  const a = S.state.settings.appearance;
+  const { quietFrom, quietTo } = S.state.settings.screen;
+  const t = at ?? a.at;
+  return { mode: mode || a.mode, at: t ? wall(t) : '', quietFrom, quietTo, sun };
 }
 
 // ?mode=dark previews light or dark without saving it.
 const preview = new URLSearchParams(location.search);
 
 export function applyLook() {
-  const mode = preview.get('mode') || S.state.settings.appearance.mode;
   const html = document.documentElement;
-  const quiet = inQuietHours() && !preview.get('mode');
-  const dark = mode === 'dark' || (mode === 'auto' && isNight()) || quiet;
-  html.dataset.mode = dark ? 'dark' : 'light';
+  const p = preview.get('mode');
+  const l = p ? { dark: p === 'dark', quiet: false } : lookAt(wall(), lookOpts());
+  html.dataset.mode = l.dark ? 'dark' : 'light';
   paintBackdrop();
-  // Quiet hours: dim the whole screen until it's touched, then dim again after the idle time.
+  // Quiet hours, while the screen is dark: dim the whole screen until it's touched, then dim again after the idle
+  // time. Light picked during quiet hours keeps the screen bright.
   const night = document.getElementById('night');
-  const asleep = quiet && Date.now() - S.woke > S.state.settings.screen.returnHome * 60000;
+  const asleep = l.quiet && l.dark && Date.now() - S.woke > S.state.settings.screen.returnHome * 60000;
   night.classList.toggle('on', asleep);
-  document.body.classList.toggle('dim-photos', dark && quiet && S.state.settings.screen.dimPhotos);
+  document.body.classList.toggle('dim-photos', l.dark && l.quiet && S.state.settings.screen.dimPhotos);
 }
 
 // ── settings ───────────────────────────────────────────────────────────────
 // Applies a change at once, then saves it; the server's answer replaces the guess.
-export async function save(key, value) {
+// One save per setting is on its way at a time: changes made meanwhile (two quick taps on Home's look button) are
+// sent together once it's answered, and until then no answer or state can undo them. Otherwise two answers could
+// cross, and the older one would put back what the second tap had changed.
+const saving = {}; // key → { value, again, was }
+export function save(key, value) {
   const cur = S.state.settings[key];
-  S.state.settings[key] = Array.isArray(value) ? value : { ...cur, ...value };
+  const list = Array.isArray(value);
+  S.state.settings[key] = list ? value : { ...cur, ...value };
   setState(S.state, { local: true });
+  const job = saving[key];
+  if (job) {
+    job.value = list ? value : { ...job.value, ...value };
+    job.again = true;
+    return job.done;
+  }
+  const mine = saving[key] = { value, again: false, was: cur };
+  return (mine.done = send(key, mine));
+}
+async function send(key, job) {
   try {
-    setState(await api('settings', { body: { key, value } }));
-  } catch (err) {
-    S.state.settings[key] = cur;
+    let st;
+    do {
+      job.again = false;
+      st = await api('settings', { body: { key, value: job.value } });
+    } while (job.again);
+    delete saving[key];
+    setState(st);
+  } catch {
+    delete saving[key];
+    S.state.settings[key] = job.was;
     setState(S.state, { local: true });
     toast('Couldn’t save that. Try again.');
   }

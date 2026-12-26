@@ -368,6 +368,7 @@ const server = http.createServer(async (req, res) => {
     if (p === 'settings') {
       const d = defaults();
       if (!(body.key in d)) return json({ error: 'unknown setting' }, 400);
+      if (body.key === 'appearance' && body.value?.mode && !body.value.at) body.value.at = Date.now();
       settings = { ...settings, [body.key]: Array.isArray(d[body.key]) ? body.value : { ...settings[body.key], ...body.value } };
       return json(await state());
     }

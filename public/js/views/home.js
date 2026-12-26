@@ -1,7 +1,8 @@
 // Home: clock and weather, the photo, today's verse, what's coming up, this week, the household note and the next
 // 12 hours.
-import { S, save, toast, photoSrc, dropPhoto, onAddresses } from '../core.js';
+import { S, save, toast, photoSrc, dropPhoto, onAddresses, lookOpts } from '../core.js';
 import { icon, wxIcon } from '../icons.js';
+import { nextMode, lookLine, MODE_NAME, MODE_ICON } from '../look.js';
 import { play, decoded, overlay, motionLevel, EASE } from '../motion.js';
 import { noteHtml } from '../note.js';
 import { openNotepad, closeNotepad, notepadRedrawn } from '../notepad.js';
@@ -44,7 +45,12 @@ function header() {
       <a class="h-clock" data-go="calendar"><span class="fig cap tn">${c.t}${c.ap ? `<small>${c.ap}</small>` : ''}</span>
       <span class="lock"><span class="cap t3 w6">${DOW[dowOf(now)]}</span><span class="cap t2 w5 c2">${longDate(now)}</span></span></a></div>
     ${wx}
-    <div class="h-tools"><button class="btn btn--icon" data-act="mode" aria-label="Light, Auto or Dark">${icon('mode')}</button></div>`;
+    ${tools()}`;
+}
+// The look button shows the choice in use (as Settings does); a tap picks the next one.
+function tools() {
+  const mode = S.state.settings.appearance.mode;
+  return `<div class="h-tools"><button class="btn btn--icon" data-act="mode" aria-label="Look: ${MODE_NAME[mode]}. Tap to change.">${icon(MODE_ICON[mode])}</button></div>`;
 }
 const timeFull = (w) => { const c = clock(w); return c.ap ? `${c.t} ${c.ap}` : c.t; };
 
@@ -407,11 +413,10 @@ export default {
   async act(name, t) {
     if (name === 'edit-note') openNotepad({ panel: notesPanel, redraw: redrawNotes });
     else if (name === 'mode') {
-      const order = ['light', 'auto', 'dark'];
-      const cur = S.state.settings.appearance.mode;
-      const next = order[(order.indexOf(cur) + 1) % 3];
-      save('appearance', { mode: next });
-      toast(next === 'auto' ? 'Auto: light by day, dark after sunset' : next === 'dark' ? 'Dark' : 'Light');
+      const at = Date.now();
+      const mode = nextMode(wall(at), lookOpts());
+      save('appearance', { mode, at });
+      toast(lookLine(wall(at), lookOpts({ mode, at }), timeFull));
     } else if (name === 'open-photo') {
       const p = homePhoto();
       if (p) photos.openViewer(p.id, { from: t.closest('.photo') });

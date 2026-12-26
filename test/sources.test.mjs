@@ -204,3 +204,18 @@ test('a load with nothing switched still keeps what it loaded', async () => {
   assert.ok(keys.includes(`cal:${hash(CAL_A)}`), 'the calendar is cached');
   assert.ok(keys.includes(listKey(ALBUM_A)) && keys.includes(albumKey(ALBUM_A)), 'the album’s list and row are kept');
 });
+
+test('the look is saved with when it was picked: the screen’s clock, or the server’s when a page sends none', async () => {
+  await fresh();
+  const { saveSetting, loadSettings } = await import('../lib/settings.js');
+  const picked = Date.parse('2026-12-25T03:00:00Z');
+  await saveSetting('appearance', { mode: 'light', at: picked });
+  assert.deepEqual((await loadSettings()).settings.appearance, { mode: 'light', at: picked });
+  const before = Date.now();
+  await saveSetting('appearance', { mode: 'dark' });
+  const { at, mode } = (await loadSettings()).settings.appearance;
+  assert.equal(mode, 'dark');
+  assert.ok(at >= before && at <= Date.now(), 'stamped by the server');
+  await saveSetting('appearance', { mode: 'sepia', at: 5 });
+  assert.deepEqual((await loadSettings()).settings.appearance, { mode, at }, 'nothing changes for a look that doesn’t exist');
+});

@@ -3,8 +3,9 @@
 // The calendar and the album are one component (sourcePanel): what is linked, a look at what it is giving the
 // screen, and Link and Unlink. The steps for linking are in a dialog (linkSheet), opened by Link, so a
 // code is only asked for (and the database only touched) when someone is actually linking something.
-import { S, statusHtml, save, sheet, closeSheet, toast, setState, sun, albumStatus, retryAlbum, photoImg, fillPhotos } from '../core.js';
+import { S, statusHtml, save, sheet, closeSheet, toast, setState, lookOpts, albumStatus, retryAlbum, photoImg, fillPhotos } from '../core.js';
 import { icon } from '../icons.js';
+import { lookLine, MODE_NAME, MODE_ICON } from '../look.js';
 import { pairing, spaced } from '../connect.js';
 import { qrSvg } from '../qr.js';
 import { api, esc, wall, timeFull, timeShort, tcol, shortDate, DOW3, dowOf, evStart, ymdParts } from '../util.js';
@@ -395,12 +396,14 @@ async function typed(form) {
 // ── appearance and general ─────────────────────────────────────────────────
 function lookPanel() {
   const a = S.state.settings.appearance;
-  const note = a.mode === 'auto' ? `Auto switches to dark at sunset, ${timeFull(sun().set)} today.`
-    : a.mode === 'light' ? 'Light all day. Quiet hours still switch to dark.' : 'Dark all day.';
-  const modes = [['light', 'sun', 'Light'], ['auto', 'mode', 'Auto'], ['dark', 'moon', 'Dark']];
   return `<div class="panel look"><div class="ph"><span class="h3">Appearance</span></div>
-    <div class="seg seg--fill">${modes.map(([v, i, l]) => `<button${a.mode === v ? ' class="on"' : ''} data-act="mode" data-v="${v}">${icon(i)}${l}</button>`).join('')}</div>
-    <div class="note">${note}</div></div>`;
+    <div class="seg seg--fill">${['light', 'auto', 'dark'].map((v) => `<button${a.mode === v ? ' class="on"' : ''} data-act="mode" data-v="${v}">${icon(MODE_ICON[v])}${MODE_NAME[v]}</button>`).join('')}</div>
+    <div class="note">${lookNote()}</div></div>`;
+}
+// What the screen is doing and until when. A choice made during quiet hours holds until the next ones.
+function lookNote() {
+  const line = `${lookLine(wall(), lookOpts(), timeFull)}.`;
+  return line.startsWith('Dark for quiet hours') ? `${line} Tap Light to make it light.` : line;
 }
 
 const seg = (key, field, opts) => `<div class="seg">${opts.map(([v, l]) => `<button${S.state.settings[key][field] === v ? ' class="on"' : ''} data-act="set" data-key="${key}" data-f="${field}" data-v="${v}">${l}</button>`).join('')}</div>`;
@@ -621,7 +624,7 @@ async function act(name, t) {
   if (name === 'unlink') return unlinkSheet(kind);
   if (name === 'link') return linkSheet(kind);
   if (name === 'retry') return retry(kind);
-  if (name === 'mode') return save('appearance', { mode: t.dataset.v });
+  if (name === 'mode') return save('appearance', { mode: t.dataset.v, at: Date.now() });
   if (name === 'set') {
     const v = t.dataset.f === 'weekStart' ? +t.dataset.v : t.dataset.v;
     return save(t.dataset.key, { [t.dataset.f]: v });
@@ -654,6 +657,8 @@ export default {
   tick(el) {
     const s = el.querySelector('.hdr .status');
     if (s) s.innerHTML = statusHtml();
+    const n = el.querySelector('.look .note');
+    if (n) n.textContent = lookNote();
   },
   leave() {
     stopPairing('calendar');
