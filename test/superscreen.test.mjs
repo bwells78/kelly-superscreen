@@ -7,7 +7,7 @@ import { verseFor, builtInText, normalizeRef, TRANSLATIONS, DEFAULT_TRANSLATION 
 import { nextOccurrence, birthdayLabel, buildCountdowns } from '../lib/countdowns.js';
 import { holidayOn, upcomingHolidays } from '../public/js/holidays.js';
 import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
-import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams, loadAlbum, legacyList, legacyPhotos, relistAlbum, sameList, isLegacyAlbum, ICLOUD_BUDGET, URL_BATCH } from '../lib/photos.js';
+import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams, loadAlbum, legacyList, legacyPhotos, relistAlbum, sameList, isLegacyAlbum, ICLOUD_BUDGET, URL_BATCH, THUMB_SIDE, LIST_FORMAT } from '../lib/photos.js';
 import { albumStep, albumInfo, albumPage, albumUrls, albumRefresh, albumKey, listKey, PART, PAGE, MAX_FAILS, URLS_MAX } from '../lib/album.js';
 import { photoList } from '../public/js/photo-list.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
@@ -176,6 +176,89 @@ test('a legacy album is listed again only when the screen asks, whole, and an em
 
   const empty = fakeICloud({ photos: 0 });
   assert.equal(await withFetch(empty, () => relistAlbum(FAKE_ALBUM, old)), old);
+});
+
+// iCloud makes each photo a thumbnail 342 pixels on its longer side and a full-size picture about 2048. Chosen by
+// width, a portrait photo's thumbnail (257 wide) was passed over, and half of a real album's "thumbnails" were the
+// 1-2 MB full-size pictures.
+test('a thumbnail is chosen by its shorter side, so every shape gets one that is small and still sharp', () => {
+  const stream = (shapes) => ({ streamName: 'Shapes', photos: shapes.map(([tw, th, fw, fh], i) => ({
+    photoGuid: `g${i}`, dateCreated: new Date(Date.UTC(2020, 0, 1) + i * 3600000).toISOString(),
+    derivatives: { a: { checksum: `t${i}`, width: String(tw), height: String(th) }, b: { checksum: `f${i}`, width: String(fw), height: String(fh) } },
+  })) });
+  const shapes = {
+    landscape: [342, 256, 2048, 1536], portrait: [257, 342, 1537, 2049], square: [342, 342, 2048, 2048],
+    phone: [192, 342, 1152, 2048], wide: [342, 128, 2048, 768], panorama: [342, 86, 4096, 1024], tiny: [100, 75, 100, 75],
+  };
+  const items = Object.fromEntries(Object.keys(shapes).map((name, i) => [name, legacyList(stream(Object.values(shapes)), 'h').items.find((p) => p.g === `g${i}`)]));
+  for (const name of ['landscape', 'portrait', 'square', 'phone', 'wide']) assert.equal(items[name].t[0], 't', `${name}: the thumbnail`);
+  // Too thin for the thumbnail to fill a 152×128 tile without being enlarged: the full-size picture, as before.
+  assert.equal(items.panorama.t, items.panorama.f);
+  assert.equal(items.tiny.t, items.tiny.f, 'one picture: that one');
+  // Whatever is picked fills the biggest boxes a thumbnail is drawn in (Settings' tiles, 152×128, and the library's,
+  // 134×134, cropped to fill) without being enlarged more than a little.
+  assert.equal(THUMB_SIDE, 128);
+  for (const [name, [tw, th, fw, fh]] of Object.entries(shapes)) {
+    const [w, h] = items[name].t[0] === 't' ? [tw, th] : [fw, fh];
+    for (const [bw, bh] of [[152, 128], [134, 134]]) if (name !== 'tiny') assert.ok(Math.max(bw / w, bh / h) <= 1.05, `${name}: sharp in ${bw}×${bh}`);
+  }
+  assert.equal(items.portrait.w, 1537, 'the size is still the full-size picture’s');
+});
+
+test('a list saved by the old thumbnail choice is rebuilt once, beside the photos in use, and never again', async () => {
+  const N = 1400;
+  const HOUR = 3600000;
+  const store = memoryStore();
+  const key = albumKey(FAKE_ALBUM);
+  // What the old choice saved: no format number, and (here, for every photo) the full-size picture as the thumbnail.
+  const fresh = legacyList(fakeStream(N), 'p99-sharedstreams.icloud.com');
+  const { v, ...unversioned } = fresh;
+  assert.equal(v, LIST_FORMAT);
+  const old = { ...unversioned, at: Date.now() - 2 * HOUR, items: fresh.items.map((p) => ({ ...p, t: p.f })) };
+  assert.ok(!sameList(fresh, old) && !sameList(fresh, { ...old, items: fresh.items }), 'the thumbnails or the format alone count');
+  await store.set(listKey(FAKE_ALBUM), old);
+  await loadUntilDone(FAKE_ALBUM, store, fakeICloud({ photos: N, hang: 'webstream' }));
+  const gen1 = albumInfo(await store.head(key), true).gen;
+  assert.equal((await allPhotos(FAKE_ALBUM, store, gen1))[0].t, 'https://cvws.icloud-content.com/f1399.jpg');
+  const age = async (ms) => { const m = await store.get(key); m.list.at -= ms; m.list.tried -= ms; await store.set(key, m); };
+
+  // iCloud answers with no photos: the saved list is kept, nothing is rebuilt, and it isn't asked again until due.
+  await age(HOUR);
+  const empty = fakeICloud({ photos: 0 });
+  assert.deepEqual(await loadUntilDone(FAKE_ALBUM, store, empty), [{ changed: false }]);
+  assert.deepEqual(await loadUntilDone(FAKE_ALBUM, store, empty), [{ changed: false }]);
+  assert.equal(empty.calls.length, 1);
+  assert.equal(albumInfo(await store.head(key), true).due, false);
+
+  // At the next look the list counts as changed. The rebuild is cut off after each part (each call started 40 s
+  // ago, past its soft limit); every part is asked for once, and the photos in use stay until it is whole.
+  await age(HOUR);
+  const icloud = fakeICloud({ photos: N });
+  assert.deepEqual(await withFetch(icloud, () => albumStep(FAKE_ALBUM, store)), { more: true });
+  const steps = [];
+  for (let i = 0; i < 10; i++) {
+    const r = await withFetch(icloud, () => albumStep(FAKE_ALBUM, store, { started: Date.now() - 40000 }));
+    steps.push(r);
+    if (!r.more) break;
+    const mid = albumInfo(await store.head(key), true);
+    assert.deepEqual([mid.ok, mid.gen, mid.count, mid.due], [true, gen1, N, true], 'the photos in use stay');
+    assert.equal((await allPhotos(FAKE_ALBUM, store, gen1)).length, N);
+  }
+  assert.deepEqual(steps.map((s) => s.done ?? s.count), [PART, 2 * PART, N]);
+  assert.deepEqual(steps.pop(), { changed: true, count: N });
+  assert.equal(icloud.calls.filter((c) => c.path === 'webstream').length, 1);
+  assert.equal(icloud.calls.filter((c) => c.path === 'webasseturls').reduce((n, c) => n + c.req.photoGuids.length, 0), N, 'no part asked for twice');
+  const gen2 = albumInfo(await store.head(key), true).gen;
+  assert.notEqual(gen2, gen1);
+  assert.equal((await allPhotos(FAKE_ALBUM, store, gen2))[0].t, 'https://cvws.icloud-content.com/t1399.jpg');
+  assert.equal((await store.get(listKey(FAKE_ALBUM))).v, LIST_FORMAT);
+
+  // Looked at again later, the same album is the same list: nothing is rebuilt.
+  await age(HOUR);
+  const again = fakeICloud({ photos: N });
+  assert.deepEqual(await loadUntilDone(FAKE_ALBUM, store, again), [{ changed: false }]);
+  assert.deepEqual(again.calls.map((c) => c.path), ['webstream']);
+  assert.equal(albumInfo(await store.head(key), true).gen, gen2);
 });
 
 test('checking an album gives up before the function’s time limit, with an error worth retrying', async () => {

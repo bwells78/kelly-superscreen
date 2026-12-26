@@ -206,8 +206,15 @@ const albumStore = {
 const SAMPLE_TOKEN = 'B0SAMPLEx9Rt';
 const NEW_COUNT = Number(process.env.ALBUM_PHOTOS) || 64;
 // A newly linked album: NEW_COUNT photos, newest first, a few a day going back from yesterday.
-const newPhotos = Array.from({ length: NEW_COUNT }, (_, i) => ({ id: `n${i}`, pic: IDS[(i * 7 + 3) % IDS.length], w: 1600, h: 1100, d: Date.now() - DAY - i * 5 * 3600000, by: PEOPLE_BY[i % 5] }));
-const picOf = (p) => (p.pic ? { t: `/id/${p.pic}/300/300`, u: `/id/${p.pic}/1600/1100` } : { t: new URL(p.t).pathname, u: new URL(p.u).pathname });
+// Most are landscape, as phones take them; some are portrait, a few square and a few panoramas.
+const SHAPES = [[1600, 1100], [1100, 1600], [1600, 1100], [1200, 1600], [1600, 1600], [1600, 1100], [1100, 1600], [3200, 800]];
+const newPhotos = Array.from({ length: NEW_COUNT }, (_, i) => {
+  const [w, h] = SHAPES[i % SHAPES.length];
+  return { id: `n${i}`, pic: IDS[(i * 7 + 3) % IDS.length], w, h, d: Date.now() - DAY - i * 5 * 3600000, by: PEOPLE_BY[i % 5] };
+});
+// iCloud's thumbnail is the photo at 342 pixels on its longer side.
+const thumbOf = (p) => { const s = 342 / Math.max(p.w, p.h); return [Math.round(p.w * s), Math.round(p.h * s)]; };
+const picOf = (p) => (p.pic ? { t: `/id/${p.pic}/${thumbOf(p).join('/')}`, u: `/id/${p.pic}/${p.w}/${p.h}` } : { t: new URL(p.t).pathname, u: new URL(p.u).pathname });
 const albumOf = (token) => (token === SAMPLE_TOKEN ? { name: 'Katelyn & Ava', photos } : { name: 'Kelly Christmas 2026', photos: newPhotos, slow: true });
 // iCloud takes about 16 ms for each photo whose address is asked for, and most of a minute to list a big album the
 // first time (CHECK_SECONDS). ALBUM_DOWN: it doesn't answer for a new album's addresses until Try again is tapped.
@@ -231,7 +238,7 @@ globalThis.fetch = async (url, options = {}) => {
     listed.add(token);
     return answer({ streamName: album.name, photos: album.photos.map((p) => ({
       photoGuid: p.id, dateCreated: new Date(p.d).toISOString(), contributorFirstName: p.by,
-      derivatives: { 342: { checksum: `t-${p.id}`, width: '342', height: '342' }, 2049: { checksum: `f-${p.id}`, width: String(p.w), height: String(p.h) } },
+      derivatives: { 342: { checksum: `t-${p.id}`, width: String(thumbOf(p)[0]), height: String(thumbOf(p)[1]) }, 2049: { checksum: `f-${p.id}`, width: String(p.w), height: String(p.h) } },
     })) });
   }
   // (The check's three thumbnails still come, so the album can be linked and then fail to load.)
