@@ -9,17 +9,10 @@
 //   saturate   colour put back after the wash, so the result is a tint of the photo rather than a grey
 //   veil       the canvas colour again across the header, fading out below it, because the header's text sits
 //              straight on the backdrop
-// There are two canvases. The one underneath holds what is on screen; a new photo is drawn on the one above and
-// fades in over it. If another photo arrives before that fade is over, what is showing at that moment (the canvas
-// underneath with the one above at whatever strength it had reached) is first copied down into the canvas
-// underneath, so the backdrop carries on from exactly where it was and never jumps. Only opacity animates.
-//
-// The accent (js/accent.js picks it) changes in time with the backdrop. A colour can't be handed to the compositor,
-// so it moves in small steps, each one a repaint of whatever is drawn in the accent: about 16 a second, which is
-// smooth for a colour and a fraction of the work of changing it every frame. Each step is worked out from the clock,
-// so a slow frame just takes fewer, bigger steps and still ends on time, on exactly the right colour.
-import { play, halt, playing, decoded, motionLevel, EASE } from './motion.js';
-import { tintOf, accentFor, toLab, mix, css, bezier } from './accent.js';
+// A new photo, or a change between light and dark, is drawn straight over the old one, and the accent (js/accent.js
+// picks it) changes with it.
+import { decoded } from './util.js';
+import { tintOf, accentFor, css } from './accent.js';
 
 const LOOK = {
   light: { base: [238, 241, 245], blur: 88, opacity: 0.5, saturate: 2.2, veil: 0.66 },
@@ -27,15 +20,11 @@ const LOOK = {
 };
 // The veil is whole down to where the panels start (96px of 1080), then eases away by 280px.
 const VEIL = [[0, 1], [0.09, 1], [0.165, 0.5], [0.26, 0]];
-// A new photo's colours arrive slowly: the backdrop and the accent take the same time on the same curve.
-const GENTLE = { duration: 1.2, ease: EASE.fade };
-const ACCENT_STEP = 60; // milliseconds between steps of the accent
 const ACCENT = { accent: '--accent', text: '--accent-text', on: '--on-accent', soft: '--accent-soft' };
-const eased = bezier(...EASE.fade);
 
 const html = document.documentElement;
 const box = document.getElementById('backdrop');
-const [under, over] = box ? box.querySelectorAll('canvas') : [];
+const canvas = box?.querySelector('canvas');
 let photo = null; // the photo asked for
 let image = null, imageOf = ''; // the loaded thumbnail, and which photo it belongs to
 let tint = null, tinted = false; // that photo's colour (null: it has none), and whether its colours could be read
@@ -126,63 +115,23 @@ function draw(canvas, img, look) {
 }
 
 // ── the accent ──────────────────────────────────────────────────────────────
-let worn = null; // the accent colours on the page now, as OKLab; null while the page's own are showing
-let stepping = 0;
-
-// The page's own accent colours, as it works them out (read off a hidden element that is drawn in each).
-const probe = box?.appendChild(document.createElement('i'));
-function ownAccent() {
-  const out = {};
+// `colours` null gives the page its own accent back.
+function wear(colours) {
   for (const [key, name] of Object.entries(ACCENT)) {
-    probe.style.color = `var(${name})`;
-    const [r, g, b, a] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
-    out[key] = key === 'soft' ? [...toLab([r, g, b]), a ?? 1] : toLab([r, g, b]);
+    const value = colours && css(colours[key]);
+    if (!value) html.style.removeProperty(name);
+    else if (html.style.getPropertyValue(name) !== value) html.style.setProperty(name, value);
   }
-  return out;
-}
-
-function put(colours) {
-  worn = colours;
-  for (const [key, name] of Object.entries(ACCENT)) {
-    const value = css(colours[key]);
-    if (html.style.getPropertyValue(name) !== value) html.style.setProperty(name, value);
-  }
-}
-
-// Changes the accent to `to`, gently or at once. `to` null gives the page its own accent back.
-function wear(to, gently) {
-  clearTimeout(stepping);
-  if (!to) {
-    worn = null;
-    for (const name of Object.values(ACCENT)) html.style.removeProperty(name);
-    return;
-  }
-  if (!gently || motionLevel() === 'off') return put(to);
-  const from = worn || ownAccent();
-  const began = performance.now();
-  const step = () => {
-    const t = Math.min(1, (performance.now() - began) / (GENTLE.duration * 1000));
-    if (t >= 1) return put(to);
-    const e = eased(t);
-    put(Object.fromEntries(Object.keys(ACCENT).map((key) => [key, mix(from[key], to[key], e)])));
-    stepping = setTimeout(step, ACCENT_STEP);
-  };
-  stepping = setTimeout(step, ACCENT_STEP);
 }
 
 // ── keeping both up to date ─────────────────────────────────────────────────
-// Brings the backdrop and the accent up to date with the photo and with light or dark. A new photo comes in gently;
-// a change of mode is redrawn on the spot, like everything else that changes with it.
+// Brings the backdrop and the accent up to date with the photo and with light or dark.
 export async function paintBackdrop() {
   if (!box) return;
   if (!photo) {
     turn++;
     box.classList.remove('on');
-    halt(over);
-    for (const c of [under, over]) {
-      c.classList.add('wait');
-      c.getContext('2d').clearRect(0, 0, c.width, c.height);
-    }
+    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
     shown = '';
     wear(null);
     return;
@@ -202,29 +151,10 @@ export async function paintBackdrop() {
     imageOf = id;
     ({ tint, tinted } = got);
   }
-  const samePhoto = shown.split('|')[0] === imageOf;
   shown = want;
+  draw(canvas, image, LOOK[mode]);
   box.classList.add('on');
-  const accent = tinted ? accentFor(tint, mode) : null;
-  if (samePhoto) {
-    halt(over);
-    draw(over, image, LOOK[mode]);
-    wear(accent, false);
-    return;
-  }
-  // What is on screen now goes down into the canvas underneath, and the new picture fades in over it.
-  const showing = over.classList.contains('wait') ? 0 : playing(over) ? +getComputedStyle(over).opacity : 1;
-  halt(over);
-  const u = under.getContext('2d');
-  u.filter = 'none';
-  u.globalAlpha = showing;
-  u.drawImage(over, 0, 0);
-  u.globalAlpha = 1;
-  under.classList.remove('wait');
-  draw(over, image, LOOK[mode]);
-  over.classList.remove('wait');
-  play(over, { opacity: [0, 1] }, GENTLE);
-  wear(accent, true);
+  wear(tinted ? accentFor(tint, mode) : null);
 }
 
 export function backdropPhoto(p) {

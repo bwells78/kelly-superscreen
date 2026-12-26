@@ -31,8 +31,7 @@
 .v-home .mark { font-family: var(--font-verse); font-size: var(--fs-7); line-height: var(--band); font-weight: 500; letter-spacing: -.015em; color: var(--accent); white-space: nowrap; flex: none; align-self: stretch; position: relative; top: -10px; }
 .v-home .mark .the { font-size: var(--fs-4); font-style: italic; font-weight: 400; letter-spacing: 0; vertical-align: 21px; margin-right: 5px; }
 
-/* Panels that start with a title row. The note's dialog grows out of the Notes panel, so it has the same padding
-   (notes.css). */
+/* Panels that start with a title row. The note's dialog has the same padding as the Notes panel (notes.css). */
 .v-home .vs, .v-home .wk, .v-home .notes, .v-home .hrs { padding-top: var(--pad-top); }
 
 /* Left: photo, verse, coming up */

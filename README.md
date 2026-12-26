@@ -102,7 +102,6 @@ Open the folder in Claude Code (or your AI coding tool of choice) and describe w
 - Originally built by Kevin Roose (with a lot of help from Claude Code). Hear the story on [Machine Gods](https://machinegods.fm).
 - The kiosk approach comes from Wes Bos's [photo-frame-dashboard](https://github.com/wesbos/photo-frame-dashboard) (MIT), which is also the place to start for hacking a frame.
 - Type: [Inter](https://rsms.me/inter/) and [Newsreader](https://github.com/productiontype/Newsreader) (both SIL Open Font License). Icons: [Lucide](https://lucide.dev) (ISC).
-- Transitions by [Motion](https://motion.dev) (MIT): its 13 KB "mini" build, version 15.0.3, is kept in [`public/vendor/`](public/vendor) so the screen never loads code from anywhere else.
 - Weather from [Open-Meteo](https://open-meteo.com), verse lookups from [bible-api.com](https://bible-api.com). Calendar parsing by [ical-expander](https://github.com/mifi/ical-expander).
 
 ## License

@@ -3,7 +3,6 @@
 import { api, esc, wall, todayYmd, setLocale, clock, shortDate, DOW3, dowOf } from './util.js';
 import { icon, wxIcon } from './icons.js';
 import { sunTimes } from './astro.js';
-import { play, halt, playing, motionLevel, EASE } from './motion.js';
 import { paintBackdrop, backdropSource } from './backdrop.js';
 import { photoList } from './photo-list.js';
 import { quietStart, lookAt } from './look.js';
@@ -11,107 +10,42 @@ import { quietStart, lookAt } from './look.js';
 export const S = { state: null, view: 'home', arg: null, lastTouch: Date.now(), woke: 0 };
 const views = {};
 
-let root; // the box the current view is drawn in
-let drawn = false; // the first view has been drawn
-let arriving = null; // a change of view whose new view isn't built yet: { from, at }
-const leaving = new Set(); // old boxes on their way out
+let root; // the box the current view is drawn in (.view)
 
 export const register = (v) => Object.assign(views, v);
 export const mount = (el) => { root = el; };
 export const setting = (key) => S.state.settings[key];
 
 // ── views ──────────────────────────────────────────────────────────────────
-// Each view is drawn in a box of its own (.view), which is one compositor layer. A change of view lets the old box
-// fall away and the new one rise into place, in the direction the rail runs. The old view starts leaving in the
-// frame after the tap and the new one is built once that frame is on screen, so a tap is answered at once however
-// long the building takes. Taps in quick succession build only the last view asked for, and there is never more
-// than one old box on screen.
-const LEAVE = { duration: 0.14, ease: EASE.in };
-const ARRIVE_AFTER = 0.07;
-const arriveIn = (delay) => ({
-  opacity: { duration: 0.24, delay, ease: EASE.fade },
-  transform: { duration: 0.32, delay, ease: EASE.out },
-});
-const DISSOLVE = { duration: 0.2, ease: EASE.fade };
-// The panels are glass, so they don't hide the view underneath while the old one dissolves, and two sheets of glass
-// are denser than one. So the new view fades in as the old one fades out, ahead of it by just enough that the two
-// together stay as dense as one panel (worked out for a panel that is two-thirds opaque).
-const GLASS_IN = [0, 0.55, 0.79, 0.92, 1];
-// Whole pixels only, so a view's text is never drawn between two pixel rows at either end of its travel.
-const shift = (px) => `translateY(${px}px)`;
-// +1 when `to` is further down the rail than `from` (the rail lists the views in the order they were registered).
-const way = (from, to) => Math.sign(Object.keys(views).indexOf(to) - Object.keys(views).indexOf(from));
-
-function draw(fresh, was) {
+// Nothing on the screen moves: a change of view, a sheet or anything else just appears. Each view is drawn in a box
+// of its own, and a change of view puts a new one in the old one's place, so a view that draws again after an answer
+// arrives late draws into its old box, which is no longer on the screen.
+function draw(fresh) {
   root.className = `view v-${S.view}`;
-  views[S.view].render(root, { fresh, arg: S.arg, was });
+  views[S.view].render(root, { fresh, arg: S.arg });
 }
-
-function remove(box) {
-  halt(box);
-  box.remove();
-  leaving.delete(box);
-}
-
-// Puts a new, empty box under the current one and takes the current one out of use. Returns the old box.
-function swap(how = '') {
-  for (const box of leaving) remove(box);
-  const old = root;
-  old.inert = true;
-  if (how) old.dataset.out = how;
-  leaving.add(old);
-  root = document.createElement('div');
-  root.className = 'view';
-  old.before(root);
-  return old;
-}
-const leave = (box, to, timing) => play(box, to, timing).then((done) => { if (done) remove(box); });
 
 export function go(view, arg) {
   if (!views[view]) return;
   closeSheet();
-  const from = S.view;
-  if (view !== from && !arriving) views[from]?.leave?.();
+  if (view !== S.view) {
+    views[S.view]?.leave?.();
+    if (root) {
+      const box = document.createElement('div');
+      root.replaceWith(box);
+      root = box;
+    }
+  }
   S.view = view;
   S.arg = arg;
   for (const a of document.querySelectorAll('.rail .nav')) a.classList.toggle('on', a.dataset.go === view);
-  if (!S.state || !root || arriving) return;
-  if (view === from || motionLevel() === 'off') return render(true);
-  arriving = { from, at: performance.now() };
-  leave(swap(), { opacity: 0, transform: shift(-10 * way(from, view)) }, LEAVE);
-  requestAnimationFrame(() => setTimeout(arrive, 0));
-  setTimeout(arrive, 100); // a tab in the background gets no animation frames
-}
-
-function arrive() {
-  if (!arriving) return;
-  const { from, at } = arriving;
-  arriving = null;
-  draw(true);
-  const wait = Math.max(0, ARRIVE_AFTER - (performance.now() - at) / 1000);
-  play(root, { opacity: [0, 1], transform: [shift(20 * way(from, S.view)), 'none'] }, arriveIn(wait));
+  render(true);
 }
 
 // fresh: the view was just opened (it can reset scroll position and similar).
 export function render(fresh = false) {
   if (!S.state || !root) return;
-  if (arriving) return arrive();
-  draw(fresh || !drawn);
-  if (drawn) return;
-  drawn = true;
-  play(root, { opacity: [0, 1], transform: [shift(12), 'none'] }, arriveIn(0));
-}
-
-// Draws the current view again and dissolves from what was showing: for a change to the whole view, like another
-// month. The view's render() gets the old box as `was`, in case it wants to carry a scroll position across.
-export function redraw() {
-  if (!S.state || !root) return;
-  if (arriving) return arrive();
-  if (motionLevel() === 'off' || playing(root)) return draw(false);
-  const old = swap('dissolve');
-  draw(false, old);
-  leave(old, { opacity: 0 }, DISSOLVE);
-  play(root, { opacity: GLASS_IN }, DISSOLVE);
+  draw(fresh);
 }
 
 // Called when new state arrives. Doesn't redraw under someone typing.
@@ -248,7 +182,6 @@ async function albumPhotos(src, { retry = false } = {}) {
 }
 
 export function tickView() {
-  if (arriving) return arrive();
   if (views[S.view]?.tick) views[S.view].tick(root);
   else render();
 }
@@ -343,55 +276,26 @@ export function statusHtml({ noWx = false } = {}) {
 }
 
 // ── sheets and toasts ─────────────────────────────────────────────────────
-// A sheet is a scrim that fades and a panel that rises into place; closing reverses both, faster. closeSheet()
-// still closes at once as far as the rest of the screen can tell: only the picture of the sheet lingers.
-const SHEET_IN = { opacity: { duration: 0.18, ease: EASE.fade }, transform: { duration: 0.32, ease: EASE.out } };
-const SHEET_OUT = { duration: 0.16, ease: EASE.in };
-const SCRIM_IN = { duration: 0.22, ease: EASE.fade };
-const SCRIM_OUT = { duration: 0.18, ease: EASE.fade };
-
+// A sheet is one panel over a scrim.
 let sheetHandler = null;
 let sheetClosed = null;
 export function sheet(title, body, { onAct, onClose, wide = false, end = '' } = {}) {
   closeSheet();
   const el = document.getElementById('sheet');
-  // A sheet opened while another is still fading away takes its place, and the scrim stays where it is.
-  const follows = el.classList.contains('closing');
-  for (const old of el.querySelectorAll('.sheet-pos')) { halt(old); old.remove(); }
-  const scrim = el.querySelector('.sheet-scrim') || el.appendChild(Object.assign(document.createElement('div'), { className: 'sheet-scrim' }));
-  const pos = document.createElement('div');
-  pos.className = 'sheet-pos';
-  pos.innerHTML = `<div class="sheet-box panel${wide ? ' wide' : ''}"><div class="ph"><span class="h3">${esc(title)}</span><span class="ph-end ph-c">${end}<button class="btn btn--soft btn--icon btn--xs" data-sheet="close" aria-label="Close">${icon('x')}</button></span></div>${body}</div>`;
-  el.append(pos);
-  el.classList.remove('closing');
+  el.innerHTML = `<div class="sheet-scrim"></div><div class="sheet-pos"><div class="sheet-box panel${wide ? ' wide' : ''}"><div class="ph"><span class="h3">${esc(title)}</span><span class="ph-end ph-c">${end}<button class="btn btn--soft btn--icon btn--xs" data-sheet="close" aria-label="Close">${icon('x')}</button></span></div>${body}</div></div>`;
   el.classList.add('on');
   sheetHandler = onAct || null;
   sheetClosed = onClose || null;
-  play(scrim, { opacity: follows ? 1 : [0, 1] }, SCRIM_IN);
-  play(pos, { opacity: [0, 1], transform: ['translateY(16px) scale(.97)', 'none'] }, SHEET_IN);
-  return pos.firstElementChild;
+  return el.querySelector('.sheet-box');
 }
 export function closeSheet() {
   const el = document.getElementById('sheet');
   if (!el.classList.contains('on')) return;
   el.classList.remove('on');
-  el.classList.add('closing');
+  el.innerHTML = '';
   sheetHandler = null;
   const done = sheetClosed;
   sheetClosed = null;
-  const pos = el.querySelector('.sheet-pos');
-  const scrim = el.querySelector('.sheet-scrim');
-  if (pos) {
-    pos.inert = true;
-    play(pos, { opacity: 0, transform: 'translateY(8px) scale(.985)' }, SHEET_OUT).then((over) => { if (over) pos.remove(); });
-  }
-  if (scrim) {
-    play(scrim, { opacity: 0 }, SCRIM_OUT).then((over) => {
-      if (!over || !el.classList.contains('closing')) return;
-      el.classList.remove('closing');
-      el.innerHTML = '';
-    });
-  }
   done?.();
 }
 export const sheetOpen = () => document.getElementById('sheet').classList.contains('on');

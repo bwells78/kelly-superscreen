@@ -1,5 +1,5 @@
 // Verses: today's verse and the days before it, favorites, and the ones the family adds.
-import { S, statusHtml, sheet, closeSheet, toast, redraw } from '../core.js';
+import { S, statusHtml, sheet, closeSheet, toast } from '../core.js';
 import { icon } from '../icons.js';
 import { qrSvg } from '../qr.js';
 import { pairing, spaced } from '../connect.js';
@@ -169,10 +169,10 @@ function addPanel() {
 }
 
 // ── drawing ─────────────────────────────────────────────────────────────────
-// was: the box this view was drawn in a moment ago, when it's dissolving into a new one; the list keeps its place.
-function draw(was = root) {
+// The list keeps its place.
+function draw() {
   if (!root) return;
-  const scroll = was.querySelector('.past-l')?.scrollTop || 0;
+  const scroll = root.querySelector('.past-l')?.scrollTop || 0;
   root.innerHTML = `${header()}<main class="body">${hero()}${middle()}<section class="stack">${ours()}${addPanel()}</section></main>`;
   const l = root.querySelector('.past-l');
   if (l) l.scrollTop = scroll;
@@ -295,7 +295,7 @@ async function toggleFav(v) {
 }
 
 export default {
-  render(el, { fresh, was }) {
+  render(el, { fresh }) {
     root = el;
     if (fresh) {
       V.mode = 'daily';
@@ -303,7 +303,7 @@ export default {
       V.all = false;
       load();
     }
-    draw(was);
+    draw();
   },
   tick(el) {
     const s = el.querySelector('.hdr .status');
@@ -313,11 +313,10 @@ export default {
   keepAwake: () => document.activeElement?.id === 'find-ref',
   async act(name, t) {
     const f = V.form;
-    // Another verse, or another list of them: the view dissolves into it.
-    if (name === 'mode') { V.mode = t.dataset.mode; V.idx = 0; return redraw(); }
-    if (name === 'older') { V.idx = Math.min(V.idx + 1, list().length - 1); return redraw(); }
-    if (name === 'newer') { V.idx = Math.max(0, V.idx - 1); return redraw(); }
-    if (name === 'show') { V.idx = +t.dataset.i; return redraw(); }
+    if (name === 'mode') { V.mode = t.dataset.mode; V.idx = 0; return draw(); }
+    if (name === 'older') { V.idx = Math.min(V.idx + 1, list().length - 1); return draw(); }
+    if (name === 'newer') { V.idx = Math.max(0, V.idx - 1); return draw(); }
+    if (name === 'show') { V.idx = +t.dataset.i; return draw(); }
     if (name === 'all') return load(`${S.state.today.slice(0, 4)}-01-01`);
     if (name === 'fav') return toggleFav(current());
     if (name === 'fav-row') return toggleFav(list()[+t.dataset.i]);

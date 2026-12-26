@@ -4,6 +4,8 @@ import { token } from '/shared.js';
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const pad = (n) => String(n).padStart(2, '0');
+// Resolves when an image can be painted without a blank frame, or after `ms` if it's slow or broken.
+export const decoded = (img, ms = 1500) => Promise.race([img.decode().catch(() => {}), new Promise((r) => { setTimeout(r, ms); })]);
 
 export async function api(path, { method = 'GET', body, timeout = 0 } = {}) {
   const ctl = timeout ? new AbortController() : null;

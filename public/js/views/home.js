@@ -3,9 +3,8 @@
 import { S, save, toast, photoSrc, dropPhoto, onAddresses, lookOpts } from '../core.js';
 import { icon, wxIcon } from '../icons.js';
 import { nextMode, lookLine, MODE_NAME, MODE_ICON } from '../look.js';
-import { play, decoded, overlay, motionLevel, EASE } from '../motion.js';
 import { noteHtml } from '../note.js';
-import { openNotepad, closeNotepad, notepadRedrawn } from '../notepad.js';
+import { openNotepad, closeNotepad } from '../notepad.js';
 import { homePhoto, nextSwitchIn, canStep, stepPhoto, framePhotos, photoHeld, keepHomePhotos } from '../slideshow.js';
 import { backdropPhoto } from '../backdrop.js';
 import { holidayOn } from '../holidays.js';
@@ -202,8 +201,8 @@ function renderWeek(el) {
 }
 
 // ── right column ─────────────────────────────────────────────────────────────
-// The household note (see note.js), as it was last saved. Tapping the panel or its Edit button opens the editor,
-// which grows out of the panel (notepad.js).
+// The household note (see note.js), as it was last saved. Tapping the panel or its Edit button opens the editor
+// (notepad.js).
 function notes() {
   const html = noteHtml(S.state.note);
   return `<div class="ph"><span class="h3">Notes</span><span class="ph-end ph-c"><button class="btn btn--soft btn--xs" data-act="edit-note">${icon('pencil')}Edit</button></span></div>
@@ -217,10 +216,9 @@ function fitNote(panel) {
 const notesPanel = () => (S.view === 'home' && root?.isConnected ? root.querySelector('.body .notes') : null);
 function redrawNotes() {
   const panel = notesPanel();
-  if (!panel) return null;
+  if (!panel) return;
   panel.innerHTML = notes();
   fitNote(panel);
-  return panel;
 }
 
 // Now, then every three hours: the first mark at least 45 minutes away.
@@ -267,15 +265,9 @@ function fitVerse(el) {
   }
 }
 
-// The slideshow: the next photo fades in over the one showing. It does so in a box laid over the tile, outside
-// .body, and once it has faded in the tile underneath is changed to match and the box is taken away.
-// Taps on the arrows can ask for photos faster than they fade. A box that is already showing is left to finish,
-// and the next one fades in on top of it, so the picture never jumps back to an earlier photo; a box whose photo
-// hasn't loaded yet has shown nothing, and is dropped for the newer one. The last photo asked for always ends on top.
-//
-// A photo only ever takes the place of the one showing once its picture has loaded. One with no address that works
-// (they last 20 minutes), or whose picture fails, changes nothing: the photo that is up stays up until it can.
-const PHOTO = { duration: 0.4, ease: EASE.fade };
+// The slideshow: the next photo takes the place of the one showing once its picture has loaded. One with no address
+// that works (they last 20 minutes), or whose picture fails, changes nothing: the photo that is up stays up until it
+// can. Taps on the arrows can ask for photos faster than they load; only the last one asked for goes up.
 
 // 'ok' once the picture can be painted, 'bad' if it can't be loaded, 'slow' if it is still on its way after `ms`
 // (it is shown as it arrives, as any picture on a slow connection is).
@@ -295,14 +287,6 @@ function askFor(tap) {
   keepHomePhotos({ now: true });
 }
 
-// The boxes that have faded in, up to and including `last` (each has been covered since the one above it finished).
-function clearBoxes(last) {
-  for (const box of root.querySelectorAll('.fx-fade')) {
-    box.remove();
-    if (box === last) break;
-  }
-}
-
 function nextPhoto({ tap = false } = {}) {
   const tile = root?.querySelector('.body .photo');
   const p = homePhoto();
@@ -316,7 +300,6 @@ function nextPhoto({ tap = false } = {}) {
   want = p.id;
   const view = root;
   const still = () => root === view && view.isConnected && want === p.id;
-  for (const fx of view.querySelectorAll('.fx-fade.wait')) fx.remove();
   const img = coverImg(src);
   const failed = () => {
     dropPhoto(p.id);
@@ -324,46 +307,17 @@ function nextPhoto({ tap = false } = {}) {
     if (want === p.id) want = up ? up.p.id : '';
   };
   img.addEventListener('error', failed);
-  const off = motionLevel() === 'off';
-  const fx = off ? null : overlay(view, tile, 'fx-fade wait');
-  if (fx) {
-    fx.innerHTML = photoTile('');
-    setPic(fx.querySelector('.photo-pic'), p, img);
-  }
   ready(img).then((how) => {
     if (how === 'bad') {
-      fx?.remove();
       failed();
       if (root === view) askFor(false);
       return;
     }
-    if (!still() || (fx && !fx.isConnected)) return;
+    const pic = still() && view.querySelector('.body .photo .photo-pic');
+    if (!pic) return;
     backdropPhoto(p);
-    if (off) {
-      clearBoxes();
-      setPic(tile.querySelector('.photo-pic'), p, img);
-      up = { p, img };
-      return;
-    }
-    fx.classList.remove('wait');
-    play(fx, { opacity: [0, 1] }, PHOTO).then(async (done) => {
-      if (!done || !fx.isConnected) return;
-      // The tile underneath gets a picture of its own from the same address (the browser has it by now). If that
-      // one isn't there in time, the one that faded in is moved down instead.
-      const under = view.querySelector('.body .photo .photo-pic');
-      const twin = coverImg(src);
-      setPic(under, p, twin);
-      await decoded(twin, 500);
-      if (!fx.isConnected) return;
-      if (twin.complete && twin.naturalWidth) {
-        up = { p, img: twin };
-        setTimeout(() => clearBoxes(fx), 50);
-      } else {
-        setPic(under, p, img);
-        up = { p, img };
-        clearBoxes(fx);
-      }
-    });
+    setPic(pic, p, img);
+    up = { p, img };
   });
 }
 
@@ -380,7 +334,7 @@ export default {
   render(el) {
     root = el;
     const p = homePhoto();
-    // The picture that is up goes straight back in; a photo whose turn has come since then fades in over it.
+    // The picture that is up goes straight back in; a photo whose turn has come since then replaces it once loaded.
     if (up && !(p && framePhotos().some((x) => x.id === up.p.id))) up = null;
     want = up ? up.p.id : '';
     backdropPhoto(up ? up.p : p);
@@ -393,7 +347,6 @@ export default {
     renderWeek(el);
     fitVerse(el);
     fitNote(el.querySelector('.notes'));
-    notepadRedrawn();
     if (up) setPic(el.querySelector('.body .photo .photo-pic'), up.p, up.img);
     nextPhoto();
     schedulePhoto();
@@ -411,7 +364,7 @@ export default {
   },
 
   async act(name, t) {
-    if (name === 'edit-note') openNotepad({ panel: notesPanel, redraw: redrawNotes });
+    if (name === 'edit-note') openNotepad({ redraw: redrawNotes });
     else if (name === 'mode') {
       const at = Date.now();
       const mode = nextMode(wall(at), lookOpts());
@@ -419,7 +372,7 @@ export default {
       toast(lookLine(wall(at), lookOpts({ mode, at }), timeFull));
     } else if (name === 'open-photo') {
       const p = homePhoto();
-      if (p) photos.openViewer(p.id, { from: t.closest('.photo') });
+      if (p) photos.openViewer(p.id);
     } else if (name === 'step-photo') {
       stepPhoto(+t.dataset.by);
       nextPhoto({ tap: true });

@@ -25,15 +25,11 @@
 .v-photos .list { flex: none; padding-bottom: var(--sp-2); }
 .v-photos .row .seg > * { padding: 0 var(--sp-4); }
 
-/* full-screen viewer: a stage of photos under the controls. A photo's blurred backdrop and its picture are each a
-   layer, drawn once, so a change of photo is two layers fading in over the last; the blur is never redone while
-   anything moves. A photo that is still loading is on the stage but not drawn, so it holds no layer memory yet.
-   While the viewer fades away it is still drawn but can't be touched. */
+/* full-screen viewer: a stage of photos under the controls. A photo that is still loading is on the stage but not
+   drawn until it can take the place of the one showing. */
 .viewer { display: none; position: absolute; inset: 0; z-index: 15; background: #050608; color: #fff; overflow: hidden; }
-.viewer.on, .viewer.closing { display: block; }
-.viewer.closing { pointer-events: none; }
+.viewer.on { display: block; }
 .v-stage, .v-pic, .v-ui { position: absolute; inset: 0; }
-.v-pic, .v-pic > img { will-change: opacity; }
 .v-pic.wait { visibility: hidden; }
 .v-bg { position: absolute; inset: -80px; background: 50% 50% / cover; filter: blur(64px) brightness(.28); }
 .v-pic > img { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: contain; }
@@ -65,4 +61,3 @@
 .viewer.playing.calm .v-top > *, .viewer.playing.calm .v-nav, .viewer.playing.calm .v-strip, .viewer.playing.calm .v-count { opacity: 0; pointer-events: none; }
 .viewer.playing.calm .v-top { background: none; }
 .viewer.playing.calm.no-date .v-cap { opacity: 0; }
-.v-top > *, .v-nav, .v-strip, .v-count, .v-cap { transition: opacity .3s; }

@@ -1,10 +1,9 @@
 // Photos: the shared album by day, month or year; "On this day"; slideshow settings; and the full-screen viewer.
 import { S, statusHtml, save, sheet, toast, photoSrc, photoImg, fillPhotos, needPhotos, dropPhoto, onAddresses, afterState } from '../core.js';
 import { icon } from '../icons.js';
-import { play, halt, decoded, EASE } from '../motion.js';
 import { pin, pinned, homePhoto } from '../slideshow.js';
 import { backdropPhoto } from '../backdrop.js';
-import { api, esc, wall, timeFull, MONTHS, ymdParts, DOW, dowOf, longDate, plural } from '../util.js';
+import { api, esc, wall, timeFull, MONTHS, ymdParts, DOW, dowOf, longDate, plural, decoded } from '../util.js';
 
 const P = { filter: 'all', group: 'month' };
 const STRIP = 9;
@@ -213,38 +212,14 @@ function markYear() {
 }
 
 // ── viewer ──────────────────────────────────────────────────────────────────
-// #viewer holds a stage of photo layers (.v-pic) and the controls over it (.v-ui). It opens by fading in while the
-// stage grows from the thumbnail that was tapped, and closes back towards it. A change of photo fades the new
-// layer in over the old one once its picture is ready to paint.
+// #viewer holds a stage of photo layers (.v-pic) and the controls over it (.v-ui). A change of photo puts the new
+// layer up once its picture is ready to paint.
 //
 // A photo is put on the stage once there is an address to load it from (they last 20 minutes, see photo-list.js).
 // The addresses of the open photo and the ones around it are asked for together, and a slideshow asks for as many
 // as it will get through before they run out, so it reaches the server about as often as the state does.
-const V = { list: [], i: 0, playing: false, open: false, shown: null, size: null, origin: '50% 50%', timer: 0, calmTimer: 0, failed: new Set() };
+const V = { list: [], i: 0, playing: false, open: false, shown: null, size: null, timer: 0, calmTimer: 0, failed: new Set() };
 const vEl = () => document.getElementById('viewer');
-const OPEN = { fade: { duration: 0.2, ease: EASE.fade }, grow: { duration: 0.34, ease: EASE.out } };
-const CLOSE = { duration: 0.18, ease: EASE.in };
-const CHANGE = { duration: 0.26, ease: EASE.fade };
-const SLIDE = { duration: 0.4, ease: EASE.fade };
-
-// Where an element's centre is on the screen, as a transform-origin for the stage.
-function originOf(el) {
-  const r = el?.isConnected && el.getBoundingClientRect();
-  if (!r || !r.width) return '50% 50%';
-  const b = document.body.getBoundingClientRect();
-  return `${((r.left + r.width / 2 - b.left) / b.width * 100).toFixed(2)}% ${((r.top + r.height / 2 - b.top) / b.height * 100).toFixed(2)}%`;
-}
-
-// The thumbnail of a photo, if it's in the part of the library that's showing.
-function thumbOf(id) {
-  if (S.view !== 'photos' || !root) return null;
-  const lib = root.querySelector('.lib-scroll');
-  const th = [...lib.querySelectorAll('.th')].find((x) => x.dataset.id === id);
-  if (!th) return null;
-  const a = lib.getBoundingClientRect(), r = th.getBoundingClientRect();
-  return r.bottom > a.top && r.top < a.bottom ? th : null;
-}
-
 function controls(p) {
   const f = fav().has(p.id);
   const home = pinned()?.id === p.id;
@@ -302,10 +277,10 @@ function sized(p, img) {
   placeCaption(p);
 }
 
-// Puts a photo on the stage. The first one is there at once, its picture fading in if it's still loading. Any
-// other waits, unseen, until its picture can be painted, then fades in over the rest, which are then taken away.
-// One that's still waiting when the next is asked for is dropped, so quick taps can't pile layers up.
-function showPhoto(p, timing) {
+// Puts a photo on the stage. The first one is there at once. Any other waits, unseen, until its picture can be
+// painted, then takes the place of the rest. One that's still waiting when the next is asked for is dropped, so
+// quick taps can't pile layers up.
+function showPhoto(p) {
   // No address for it yet (vDraw has asked): what is on the stage stays until it comes.
   const u = photoSrc(p.id, 'u');
   if (!u) return;
@@ -330,18 +305,14 @@ function showPhoto(p, timing) {
   });
   if (first) {
     if (img.complete) return sized(p, img);
-    img.style.opacity = 0;
-    decoded(img).then(() => { sized(p, img); img.style.opacity = ''; play(img, { opacity: [0, 1] }, OPEN.fade); });
+    decoded(img).then(() => sized(p, img));
     return;
   }
   decoded(img).then(() => {
     if (!pic.isConnected) return;
     sized(p, img);
     pic.classList.remove('wait');
-    play(pic, { opacity: [0, 1] }, timing).then((done) => {
-      if (!done) return;
-      while (pic.previousElementSibling) { halt(pic.previousElementSibling); pic.previousElementSibling.remove(); }
-    });
+    while (pic.previousElementSibling) pic.previousElementSibling.remove();
   });
 }
 
@@ -355,7 +326,7 @@ function vDraw({ auto = false } = {}) {
   el.classList.toggle('no-date', !S.state.settings.slideshow.showDate);
   el.querySelector('.v-ui').innerHTML = controls(p);
   placeCaption(p);
-  if (V.shown !== p.id) showPhoto(p, auto ? SLIDE : CHANGE);
+  if (V.shown !== p.id) showPhoto(p);
   if (!auto) calmLater();
   // The next photo loads ahead so the change is instant.
   const next = V.list[(V.i + 1) % V.list.length];
@@ -390,28 +361,20 @@ function schedule() {
   if (V.playing) V.timer = setTimeout(() => { V.i = (V.i + 1) % V.list.length; vDraw({ auto: true }); schedule(); }, S.state.settings.slideshow.interval * 1000);
 }
 
-// from: the thumbnail or tile that was tapped, which the viewer grows out of.
-function openViewer(id, { list, play: start = false, from } = {}) {
+function openViewer(id, { list, play: start = false } = {}) {
   V.list = list || shown();
   if (!V.list.length) return;
   V.i = Math.max(0, V.list.findIndex((p) => p.id === id));
   V.playing = start;
   const el = vEl();
-  // Opened again while it was still fading away: carry on from however faded it is.
-  const back = el.classList.contains('closing');
   el.className = 'viewer on';
   el.innerHTML = '<div class="v-stage"></div><div class="v-ui"></div>';
   V.open = true;
   V.shown = null;
   V.failed = new Set();
-  V.origin = originOf(from);
   vDraw();
   schedule();
   el.onpointerdown = calmLater;
-  const stage = el.firstElementChild;
-  stage.style.transformOrigin = V.origin;
-  play(el, { opacity: back ? 1 : [0, 1] }, OPEN.fade);
-  play(stage, { transform: ['scale(.92)', 'none'] }, OPEN.grow);
 }
 
 function closeViewer() {
@@ -421,18 +384,9 @@ function closeViewer() {
   V.playing = false;
   V.open = false;
   const el = vEl();
-  el.classList.remove('on');
-  el.classList.add('closing');
+  el.className = 'viewer';
+  el.innerHTML = '';
   if (S.view === 'photos') draw();
-  const stage = el.querySelector('.v-stage');
-  const thumb = thumbOf(V.shown);
-  stage.style.transformOrigin = thumb ? originOf(thumb) : V.origin;
-  play(stage, { transform: 'scale(.94)' }, CLOSE);
-  play(el, { opacity: 0 }, CLOSE).then((done) => {
-    if (!done || V.open) return;
-    el.className = 'viewer';
-    el.innerHTML = '';
-  });
 }
 
 // Slideshow order follows the settings: newest first, or a shuffle that shows favorites more often.
@@ -503,9 +457,9 @@ export default {
       if (h) lib.scrollTop = h.offsetTop - lib.offsetTop - 28;
       return markYear();
     }
-    if (name === 'open') return openViewer(t.dataset.id, { from: t });
+    if (name === 'open') return openViewer(t.dataset.id);
     if (name === 'play') { const l = slideshowList(); return openViewer(l[0]?.id, { list: l, play: true }); }
-    if (name === 'play-memory') { const m = onThisDay(); return m && openViewer(m.photos[0].id, { list: m.photos, play: true, from: t }); }
+    if (name === 'play-memory') { const m = onThisDay(); return m && openViewer(m.photos[0].id, { list: m.photos, play: true }); }
     if (name === 'ss') {
       const v = t.dataset.k === 'interval' ? Number(t.dataset.v) : t.dataset.v;
       return save('slideshow', { [t.dataset.k]: v });

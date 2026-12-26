@@ -157,25 +157,8 @@ export function accentFor(tint, mode) {
   };
 }
 
-// Part of the way (t, 0 to 1) from one colour to another, in a straight line through OKLab: lightness holds steady
-// between two colours of the same brightness, so contrast holds all the way across.
-export const mix = (from, to, t) => from.map((v, i) => v + (to[i] - v) * t);
-
 // An OKLab colour (with an optional share, 0 to 1) as CSS.
 export function css(lab) {
   const [r, g, b] = toRgb(lab);
   return lab.length > 3 ? `rgba(${r}, ${g}, ${b}, ${+lab[3].toFixed(3)})` : `rgb(${r}, ${g}, ${b})`;
-}
-
-// An ease-in-out curve as a function, for stepping a colour in time with an animation that uses the same curve.
-export function bezier(x1, y1, x2, y2) {
-  const at = (a, b, t) => ((1 - 3 * b + 3 * a) * t + (3 * b - 6 * a)) * t * t + 3 * a * t;
-  return (x) => {
-    let lo = 0, hi = 1;
-    for (let i = 0; i < 20; i++) {
-      const t = (lo + hi) / 2;
-      if (at(x1, x2, t) < x) lo = t; else hi = t;
-    }
-    return at(y1, y2, (lo + hi) / 2);
-  };
 }

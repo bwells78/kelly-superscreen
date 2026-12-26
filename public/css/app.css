@@ -3,32 +3,14 @@
 .rail .nav { cursor: default; }
 .hdr .status .wx { cursor: default; }
 
-/* Motion (see js/motion.js). Only transform and opacity animate, and nothing inside .body does, because .body
-   carries the drop-shadow filter. A view is a compositor layer of its own, so moving or fading it repaints nothing.
-   The hint must stay `opacity` alone: with `transform` in it, Chromium stops snapping the layer's text to whole
-   pixels, and every letter in the view is drawn slightly differently. */
-.view { will-change: opacity; }
-/* A view on its way out: it can't be touched, and one dissolving into its own next state drops its shadow, so the
-   shadow of the view underneath isn't doubled while both show. */
-.view[inert] { pointer-events: none; }
-.view[data-out="dissolve"] .body { filter: none; }
-/* A box laid over part of a view for something to animate in (made by overlay() in js/motion.js). */
-.fx { position: absolute; display: flex; flex-direction: column; pointer-events: none; }
-.fx-fade { will-change: opacity; }
-.fx-fade.wait { opacity: 0; }
-/* Pressing a rail button, a photo viewer arrow or one of Home's photo arrows dips its icon: the only touch feedback
-   that is motion. */
-[data-motion="full"] .nav .i, [data-motion="full"] .v-nav .i, [data-motion="full"] .photo-step .i { transition: transform .12s cubic-bezier(.2, 0, 0, 1); }
-[data-motion="full"] .nav:active .i, [data-motion="full"] .v-nav:active .i, [data-motion="full"] .photo-step > :active .i { transform: scale(.86); }
-/* Asked for less motion: the toast fades without sliding. Asked for none: nothing eases. */
-[data-motion="reduced"] .toast { transform: translate(-50%, 0); }
-[data-motion="off"] *, [data-motion="off"] *::after { transition: none !important; }
+/* Nothing moves: views, sheets, the toast and quiet hours change at once. Pressing a rail button, a photo viewer
+   arrow or one of Home's photo arrows shrinks its icon while the finger is down. */
+.nav:active .i, .v-nav:active .i, .photo-step > :active .i { transform: scale(.86); }
 
-/* Sheets: one panel centred over a scrim. While a sheet fades away it is still drawn but can't be touched. */
+/* Sheets: one panel centred over a scrim. */
 .sheet { display: none; position: absolute; inset: 0; z-index: 20; align-items: center; justify-content: center; }
-.sheet.on, .sheet.closing { display: flex; }
-.sheet.closing { pointer-events: none; }
-.sheet-scrim { position: absolute; inset: 0; background: var(--scrim); will-change: opacity; }
+.sheet.on { display: flex; }
+.sheet-scrim { position: absolute; inset: 0; background: var(--scrim); }
 .sheet-pos { position: relative; }
 .sheet-box { width: 640px; max-height: 960px; display: flex; flex-direction: column; filter: none; background: var(--paper); }
 .sheet-box.wide { width: 880px; }
@@ -48,16 +30,16 @@
 .sheet .opt .i.ok { font-size: 24px; color: var(--accent-text); margin-left: auto; stroke-width: 2.5; }
 
 /* Toast: a short message along the bottom, sometimes with Undo. */
-.toast { position: absolute; left: 50%; bottom: 40px; z-index: 30; transform: translate(-50%, 24px); opacity: 0; pointer-events: none;
-  min-height: var(--tap-lg); padding: 0 var(--sp-6); border-radius: var(--r-ctl); display: flex; align-items: center; gap: var(--sp-6);
-  background: var(--ink); color: var(--paper); font-weight: 500; white-space: nowrap; transition: opacity .2s, transform .2s; }
+.toast { position: absolute; left: 50%; bottom: 40px; z-index: 30; transform: translateX(-50%); display: none;
+  min-height: var(--tap-lg); padding: 0 var(--sp-6); border-radius: var(--r-ctl); align-items: center; gap: var(--sp-6);
+  background: var(--ink); color: var(--paper); font-weight: 500; white-space: nowrap; }
 .toast.act { padding-right: var(--sp-1); }
-.toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast.on { display: flex; }
 .toast .btn { background: rgb(var(--ink-rgb) / 0); color: var(--paper); box-shadow: none; }
 
-/* Quiet hours: the screen dims until it's touched. It dims slowly and wakes quickly. */
-.quiet { position: absolute; inset: 0; z-index: 40; background: #000; opacity: 0; pointer-events: none; transition: opacity .2s linear; }
-.quiet.on { opacity: .72; pointer-events: auto; transition-duration: .4s; }
+/* Quiet hours: the screen dims until it's touched. */
+.quiet { position: absolute; inset: 0; z-index: 40; background: #000; opacity: .72; display: none; }
+.quiet.on { display: block; }
 .dim-photos .photo img, .dim-photos .mem img { filter: brightness(.6); }
 
 .setup { position: absolute; inset: 0; z-index: 50; background: var(--canvas-b); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-4); }

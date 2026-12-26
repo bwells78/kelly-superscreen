@@ -1,10 +1,9 @@
 // Calendar: month and week (as mocked), plus day and agenda built from the same pieces.
 // The side panel shows the chosen day and the one after it; "Jump to" picks any month. A tap on an event opens
 // a sheet about it.
-import { S, statusHtml, redraw, sheet } from '../core.js';
+import { S, statusHtml, sheet } from '../core.js';
 import { icon, wxIcon } from '../icons.js';
 import { holidayOn } from '../holidays.js';
-import { play, EASE } from '../motion.js';
 import {
   api, esc, wall, DOW, DOW3, MONTHS, MON3, ymdParts, dowOf, addDays, daysBetween, monthStart, addMonths,
   evStart, evEnd, minutesBetween, clock, timeShort, timeFull, tcol, timeTerse, longDate, shortDate, dowShortDate, plural,
@@ -442,13 +441,11 @@ function fill() {
   }
 }
 
-// dir: −1 or +1 when stepping from the event before or after. The sheet stays where it is and its contents change,
-// with a nudge from the side the new event came from.
+// dir: −1 or +1 when stepping from the event before or after. The sheet stays where it is and its contents change.
 function openEvent(e, day, dir = 0) {
   if (shown && dir) {
     shown.e = e;
     fill();
-    play(shown.box.parentElement, { transform: [`translateX(${dir * 16}px)`, 'none'] }, { duration: 0.24, ease: EASE.out });
     return;
   }
   const year = ymdParts(day).y;
@@ -541,9 +538,6 @@ export default {
       const today = S.state.today;
       C.sel = today.slice(0, 7) === C.anchor.slice(0, 7) ? today : C.anchor;
     }
-    // Picking a day or a year changes one corner of the view at once; anything else shows another stretch of
-    // time, and the view dissolves into it.
-    if (name === 'pick' || name === 'year') draw();
-    else redraw();
+    draw();
   },
 };

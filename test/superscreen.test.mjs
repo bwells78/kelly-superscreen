@@ -10,7 +10,7 @@ import { checkValue, deviceName, cleanCode, KINDS } from '../lib/pairing.js';
 import { albumToken, isCloudKitAlbumToken, isLegacyAlbumToken, usesLegacySharedStreams, loadAlbum, legacyList, legacyPhotos, relistAlbum, sameList, isLegacyAlbum, ICLOUD_BUDGET, URL_BATCH, THUMB_SIDE, LIST_FORMAT } from '../lib/photos.js';
 import { albumStep, albumInfo, albumPage, albumUrls, albumRefresh, albumKey, listKey, PART, PAGE, MAX_FAILS, URLS_MAX } from '../lib/album.js';
 import { photoList } from '../public/js/photo-list.js';
-import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
+import { tintOf, accentFor, toRgb, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
 import { quietStart, lookAt, nextChange, nextMode, lookLine } from '../public/js/look.js';
 import { keyFrom } from '../public/shared.js';
@@ -670,15 +670,6 @@ test('the accent is readable whatever the photo', () => {
     }
     const plain = accentFor(null, mode);
     assert.ok(contrast(toRgb(plain.text), BEHIND[mode].well) >= 4.5, `${mode}: a photo with no colour still gets a readable accent`);
-  }
-});
-
-test('the accent stays readable all the way through a change of photo', () => {
-  for (const mode of ['light', 'dark']) {
-    for (let from = 0; from < 360; from += 12) for (let to = from; to < 360; to += 12) {
-      const a = accentFor({ h: from * Math.PI / 180, c: 0.3, lean: 0 }, mode).text, b = accentFor({ h: to * Math.PI / 180, c: 0.3, lean: 0 }, mode).text;
-      for (let t = 0; t <= 1; t += 0.1) assert.ok(contrast(toRgb(mix(a, b, t)), BEHIND[mode].well) >= 4.5, `${mode}: hue ${from} to ${to}, ${Math.round(t * 100)}% of the way`);
-    }
   }
 });
 
