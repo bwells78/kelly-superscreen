@@ -13,7 +13,8 @@ import { photoList } from '../public/js/photo-list.js';
 import { tintOf, accentFor, toRgb, mix, contrast } from '../public/js/accent.js';
 import { cleanNote, sameNote, noteText, noteHtml, readNote } from '../public/js/note.js';
 import { keyFrom } from '../public/shared.js';
-import { withDefaults, sourceUrl, sourceInfo } from '../lib/settings.js';
+import { withDefaults, sourceUrl, sourceInfo, linkedValue, unlinkedValue } from '../lib/settings.js';
+import { SCHEMA } from '../lib/db.js';
 
 const NOW = Date.parse('2026-12-23T20:00:00Z');
 const ICS = [
@@ -693,26 +694,35 @@ test('saved settings sit over the defaults, and a field from an older version is
   assert.deepEqual(withDefaults({}).appearance, { mode: 'auto' });
 });
 
-test('a source switched or unlinked on the screen: what it uses and what Settings is told', () => {
+test('a source switched or unlinked on the screen: what it uses, what Settings is told, and that the old link is gone', () => {
   const env = process.env.CALENDAR_URL;
   process.env.CALENDAR_URL = 'https://example.com/env-calendar.ics';
   try {
-    const until = new Date(Date.now() + 86400000).toISOString();
     assert.equal(sourceUrl({}, 'calendar'), 'https://example.com/env-calendar.ics');
     assert.equal(sourceInfo({}, 'calendar').from, 'env');
 
-    const switched = { calendar_source: { url: 'https://example.com/new.ics', name: 'New', code: 'ABC234', previous: { url: 'x', name: 'Old', until } } };
+    // A switch stores the new link alone, with the pairing code that made it.
+    const switched = { calendar_source: linkedValue('https://example.com/new.ics', 'New', 'ABC234') };
+    assert.deepEqual(Object.keys(switched.calendar_source).sort(), ['code', 'name', 'since', 'url']);
     const on = sourceInfo(switched, 'calendar');
     assert.equal(sourceUrl(switched, 'calendar'), 'https://example.com/new.ics');
-    assert.deepEqual([on.set, on.from, on.name, on.code, on.previous.name], [true, 'screen', 'New', 'ABC234', 'Old']);
+    assert.deepEqual([on.set, on.from, on.name, on.code], [true, 'screen', 'New', 'ABC234']);
     assert.ok(!JSON.stringify(on).includes('example.com'), 'only the masked link reaches the screen');
 
-    // Unlinked: nothing is used, not even the env var's link, and it can be switched back.
-    const off = { calendar_source: { off: true, previous: { url: 'https://example.com/new.ics', name: 'New', until } } };
+    // Unlinked: no link is stored, and none is used, not even the env var's.
+    const off = { calendar_source: unlinkedValue() };
+    assert.deepEqual(Object.keys(off.calendar_source).sort(), ['off', 'since']);
     const info = sourceInfo(off, 'calendar');
     assert.equal(sourceUrl(off, 'calendar'), '');
-    assert.deepEqual([info.set, info.from, info.name, info.code, info.masked, info.previous.name], [false, 'none', '', '', maskLink(''), 'New']);
-    assert.ok(!JSON.stringify(info).includes('example.com'));
+    assert.deepEqual([info.set, info.from, info.name, info.code, info.masked], [false, 'none', '', '', maskLink('')]);
+
+    // A row saved by an older version still holding the link before: it never reaches the screen, and the schema
+    // step that runs on a server's first request clears it (and the links in finished pairings).
+    const old = { calendar_source: { url: 'https://example.com/new.ics', name: 'New', code: '', previous: { url: 'https://example.com/old.ics', name: 'Old', until: new Date(Date.now() + 86400000).toISOString() } } };
+    assert.ok(!('previous' in sourceInfo(old, 'calendar')));
+    assert.ok(!JSON.stringify(sourceInfo(old, 'calendar')).includes('Old'));
+    assert.ok(SCHEMA.some((q) => /UPDATE frame_settings SET value = value - 'previous'/.test(q)));
+    assert.ok(SCHEMA.some((q) => /UPDATE frame_pairing SET value = NULL/.test(q)));
   } finally {
     if (env === undefined) delete process.env.CALENDAR_URL;
     else process.env.CALENDAR_URL = env;

@@ -11,10 +11,9 @@
 .src-l { flex: none; margin: var(--sp-6) 0 var(--sp-3); }
 .src-pv { flex: none; height: 128px; display: flex; }
 .src-pv > * { flex: 1; min-width: 0; }
-.src-act { flex: none; display: flex; gap: var(--sp-2); margin-top: var(--sp-6); }
+/* Link and Unlink sit at the right, the same in both panels. */
+.src-act { flex: none; display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-6); }
 .src-act .btn--ink { min-width: 240px; }
-/* Link and Unlink sit at the right, the same in both panels; Switch back, when there is one, at the left over its note. */
-.src-gap { flex: 1; }
 .src > .note { flex: none; margin-top: var(--sp-3); min-width: 0; }
 /* what's coming up, set as Home's This week is: the day (24px figure and caps weekday), then its events at 16/24,
    on the same three sightlines from the panel edge (dates at 24px, times at 112px, titles at 184px) */

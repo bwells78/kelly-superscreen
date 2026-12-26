@@ -171,9 +171,9 @@ const weather = () => {
 // ── settings, sources, verses ───────────────────────────────
 let settings = defaults();
 const sources = {
-  calendar: { set: true, from: 'env', name: 'Ben’s test calendar', masked: 'link ending 7Qk2', previous: null, ok: true, checked: dayAt(0, 15, 30).toISOString(), error: '', code: '', loading: false },
+  calendar: { set: true, from: 'env', name: 'Ben’s test calendar', masked: 'link ending 7Qk2', ok: true, checked: dayAt(0, 15, 30).toISOString(), error: '', code: '', loading: false },
   // What is known about the album's photos (ok, count, gen, progress, loading, due…) comes from the loader: albumSource().
-  photos: { set: true, from: 'env', name: 'Katelyn & Ava', masked: 'link ending x9Rt', previous: null, code: '', url: 'https://www.icloud.com/sharedalbum/#B0SAMPLEx9Rt' },
+  photos: { set: true, from: 'env', name: 'Katelyn & Ava', masked: 'link ending x9Rt', code: '', url: 'https://www.icloud.com/sharedalbum/#B0SAMPLEx9Rt' },
 };
 const BIRTHDAYS = [
   { name: 'Mimi', month: 12, day: 31, year: 1956 }, { name: 'Buddy', month: 2, day: 12, year: 1979 }, { name: 'Ava', month: 4, day: 9, year: 2014 },
@@ -263,7 +263,7 @@ const state = async () => {
   return {
     version: 'dev', today, tz: settings.general.place.tz,
     people: cfg.PEOPLE,
-    settings, sources: { calendar: shown(sources.calendar), photos: shown(await albumSource()) }, translations: Object.entries(TRANSLATIONS).map(([id, t]) => ({ id, ...t })),
+    settings, sources: { calendar: sources.calendar, photos: await albumSource() }, translations: Object.entries(TRANSLATIONS).map(([id, t]) => ({ id, ...t })),
     events: sources.calendar.set ? eventsBetween(current.events, addDays(today, -1), addDays(today, 15)) : [],
     weather: weather(), note,
     countdowns: buildCountdowns(today, { birthdays: BIRTHDAYS, countdowns: settings.countdowns }),
@@ -273,7 +273,6 @@ const state = async () => {
   };
 };
 let current = { name: 'Ben’s test calendar', events: EVENTS };
-let previous = null;
 
 const versesPage = (from) => {
   const today = todayYmd();
@@ -326,16 +325,6 @@ const CHECK_MS = { photos: (Number(process.env.CHECK_SECONDS) || 12) * 1000, cal
 // LOST_ANSWER=1: the first "Use this" saves the switch but its answer is lost (as a function timing out would),
 // to see the screen check the state before saying anything.
 let loseAnswer = !!process.env.LOST_ANSWER;
-// A source as it stands, to switch back to.
-const snapshot = (kind) => ({ ...sources[kind], previous: null, until: new Date(Date.now() + 7 * DAY).toISOString(), events: kind === 'calendar' ? current : null });
-// Only the name and the date of a saved source reach the screen.
-const shown = (src) => ({ ...src, previous: src.previous ? { name: src.previous.name, until: src.previous.until } : null });
-function restore(kind, back) {
-  const { until, events, ...was } = back;
-  const prev = sources[kind].set ? snapshot(kind) : null;
-  Object.assign(sources[kind], was, { previous: prev });
-  if (kind === 'calendar' && events) current = events;
-}
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── server ─────────────────────────────────────────────────
@@ -432,9 +421,8 @@ const server = http.createServer(async (req, res) => {
       await wait(x.kind === 'photos' ? 1500 : 800);
       const s = sources[x.kind];
       if (s.code !== body.code) {
-        const prev = s.set ? snapshot(x.kind) : s.previous;
         if (x.kind === 'calendar') current = NEW_CAL;
-        Object.assign(s, { set: true, name: x.preview.name, masked: maskLink(x.value), from: 'screen', code: body.code, previous: prev },
+        Object.assign(s, { set: true, name: x.preview.name, masked: maskLink(x.value), from: 'screen', code: body.code },
           x.kind === 'photos' ? { url: demoAlbum(x.value) } : { checked: new Date().toISOString(), ok: true, error: '' });
       }
       if (loseAnswer) { loseAnswer = false; return json({ error: 'FUNCTION_INVOCATION_TIMEOUT' }, 504); }
@@ -443,13 +431,7 @@ const server = http.createServer(async (req, res) => {
     if (p === 'source/unlink') {
       const s = sources[body.kind];
       if (!s) return json({ error: 'bad kind' }, 400);
-      if (s.set) Object.assign(s, { set: false, from: 'none', name: '', masked: '', code: '', previous: snapshot(body.kind) });
-      return json(await state());
-    }
-    if (p === 'source/undo') {
-      const s = sources[body.kind];
-      if (!s?.previous) return json({ error: 'Nothing to switch back to.' }, 400);
-      restore(body.kind, s.previous);
+      if (s.set) Object.assign(s, { set: false, from: 'none', name: '', masked: '', code: '' }, body.kind === 'photos' ? { url: '' } : {});
       return json(await state());
     }
 

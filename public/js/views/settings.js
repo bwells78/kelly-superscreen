@@ -1,7 +1,7 @@
 // Settings: the calendar and album links (switched by sending a link from a phone), the look, place and units,
 // birthdays and countdowns, and how the screen behaves. Every change saves as it's made.
 // The calendar and the album are one component (sourcePanel): what is linked, a look at what it is giving the
-// screen, and Link, Unlink and Switch back. The steps for linking are in a dialog (linkSheet), opened by Link, so a
+// screen, and Link and Unlink. The steps for linking are in a dialog (linkSheet), opened by Link, so a
 // code is only asked for (and the database only touched) when someone is actually linking something.
 import { S, statusHtml, save, sheet, closeSheet, toast, setState, sun, albumStatus, retryAlbum, photoImg, fillPhotos } from '../core.js';
 import { icon } from '../icons.js';
@@ -65,7 +65,7 @@ const sentLabel = (p) => (p.device === 'this screen' ? 'Typed on this screen' : 
 
 function sourceSub(kind, src) {
   const k = KIND[kind];
-  if (!src.set) return src.previous?.name ? `Unlinked from ${esc(src.previous.name)}` : `Link one to show its ${k.what} here`;
+  if (!src.set) return `Link one to show its ${k.what} here`;
   return [k.type, kind === 'photos' && src.count ? nPhotos(src.count) : '', src.masked].filter(Boolean).join(' · ');
 }
 
@@ -107,8 +107,7 @@ function stepsHtml(kind) {
       <div class="step is-on"><div class="step-h"><span class="n">3</span><span class="w6">Check it and switch</span></div>
         <div class="step-b"><div class="well found"><div class="found-top">${lead}<div class="sub"><span class="w6">${esc(pv.name)}</span><span class="t1 c3">${k.type} · ${count}</span></div><span class="tag ok">${icon('check')}Link works</span></div>${list}</div>
           <div class="act">${use}<button class="btn btn--soft" data-act="again" data-k="${kind}"${f.using ? ' disabled' : ''}>Try a different link</button></div>
-          ${said}
-          ${src.set && src.name && !said ? `<div class="note">${icon('undo')}${esc(src.name)} stays saved for 7 days, so you can switch back.</div>` : ''}</div></div>`;
+          ${said}</div></div>`;
   }
 
   const wait = !p || p.status === 'starting' || !p.url;
@@ -200,20 +199,17 @@ function sourceLook(kind, src) {
 function sourcePanel(kind) {
   const k = KIND[kind];
   const src = S.state.sources[kind];
-  const prev = src.previous?.name ? src.previous : null;
   const eyebrow = !src.set ? k.look : troubled(kind, src) ? 'What happened' : src.loading ? `Loading ${k.what}` : k.look;
   const link = src.set ? `<button class="btn" data-act="link" data-k="${kind}">Link a new ${k.noun}</button><button class="btn btn--soft" data-act="unlink" data-k="${kind}">Unlink</button>`
     : `<button class="btn btn--ink" data-act="link" data-k="${kind}">Link ${k.a} ${k.noun}</button>`;
-  const back = prev ? `<button class="btn btn--soft" data-act="undo" data-k="${kind}">${icon('undo')}Switch back</button>` : '';
-  const note = prev ? `${icon('undo')}<span class="ell">Switch back returns to ${esc(prev.name)}, saved until ${shortDate(wall(Date.parse(prev.until)))}.</span>` : `${icon('lock')}${k.privacy}`;
   return `<div class="panel src" id="src-${kind}"><div class="ph"><span class="h3">${k.title}</span><span class="ph-end">${sourceStatus(kind, src)}</span></div>
     <div class="well cur"><span class="cur-i">${icon(k.icon)}</span>
       <div class="sub"><span class="w6 ell">${esc(src.name || (src.set ? (kind === 'photos' ? 'Shared album' : 'Family calendar') : `No ${k.noun} linked`))}</span><span class="t1 c3 ell">${sourceSub(kind, src)}</span></div>
       ${src.set && src.checked ? `<span class="t1 c3">Checked ${timeFull(wall(Date.parse(src.checked)))}</span>` : ''}</div>
     <span class="eyebrow src-l">${eyebrow}</span>
     <div class="src-pv">${sourceLook(kind, src)}</div>
-    <div class="src-act">${back}<span class="src-gap"></span>${link}</div>
-    <div class="note">${note}</div></div>`;
+    <div class="src-act">${link}</div>
+    <div class="note">${icon('lock')}${k.privacy}</div></div>`;
 }
 
 function startPairing(kind) {
@@ -300,7 +296,6 @@ async function useSource(kind) {
   const p = pairs[kind];
   const f = flow[kind];
   if (!p?.code || f.using) return;
-  const from = S.state.sources[kind].set ? S.state.sources[kind].name : '';
   Object.assign(f, { using: true, useError: '' });
   drawSteps(kind);
   let st = null;
@@ -331,16 +326,16 @@ async function useSource(kind) {
   closeSheet();
   draw();
   const loading = src.loading ? (kind === 'photos' ? ' Its photos are loading.' : ' Its events are loading.') : '';
-  toast(`Switched to ${src.name || KIND[kind].noun}.${loading}`, from && from !== src.name ? { action: 'Undo', onAction: () => undo(kind) } : {});
+  toast(`Switched to ${src.name || KIND[kind].noun}.${loading}`);
 }
 
-// Unlink: the same for both. The screen stops using the link (even one set up in Vercel), and keeps it for
-// 7 days so it can be switched back.
+// Unlink: the same for both. The screen stops using the link (even one set up in Vercel) and forgets it; linking
+// it again is the way back.
 function unlinkSheet(kind) {
   const k = KIND[kind];
   const src = S.state.sources[kind];
   const name = src.name || (kind === 'photos' ? 'the shared album' : 'the calendar');
-  const html = (busy, err = '') => `<p class="t2 c2">The screen stops showing ${kind === 'photos' ? 'photos from' : 'events from'} <b>${esc(name)}</b>. You can switch back to it for 7 days.</p>
+  const html = (busy, err = '') => `<p class="t2 c2">The screen stops showing ${kind === 'photos' ? 'photos from' : 'events from'} <b>${esc(name)}</b>.</p>
     ${err ? `<p class="sheet-err">${esc(err)}</p>` : ''}
     <div class="sheet-act"><button class="btn btn--soft" data-sheet="keep"${busy ? ' disabled' : ''}>Keep it</button>
       <button class="btn btn--ink" data-sheet="unlink"${busy ? ' disabled aria-busy="true"' : ''}>${busy ? `${icon('timer')}Unlinking…` : `Unlink ${k.noun}`}</button></div>`;
@@ -362,18 +357,9 @@ function unlinkSheet(kind) {
       }
       closeSheet();
       draw();
-      toast(`Unlinked ${src.name || k.noun}`, S.state.sources[kind].previous ? { action: 'Undo', onAction: () => undo(kind) } : {});
+      toast(`Unlinked ${src.name || k.noun}`);
     },
   });
-}
-
-async function undo(kind) {
-  try {
-    setState(await api('source/undo', { body: { kind } }));
-    toast(`Switched back to ${S.state.sources[kind].name}`);
-  } catch {
-    toast('Couldn’t switch back. Try again.');
-  }
 }
 
 // Try again, on a source that couldn't be reached. The album has a loader of its own; the calendar is read again
@@ -632,7 +618,6 @@ async function act(name, t) {
   if (name === 'type') { flow[kind].typing = true; return drawSteps(kind); }
   if (name === 'again') { startPairing(kind); return drawSteps(kind); }
   if (name === 'use') return useSource(kind);
-  if (name === 'undo') return undo(kind);
   if (name === 'unlink') return unlinkSheet(kind);
   if (name === 'link') return linkSheet(kind);
   if (name === 'retry') return retry(kind);

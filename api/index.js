@@ -4,14 +4,14 @@ import { sql, cacheGet, cacheSet, cachedWithMeta, ensureSchema } from '../lib/db
 import { loadCalendar, eventsBetween, previewCalendar, todayInTz } from '../lib/calendar.js';
 import { loadWeather } from '../lib/weather.js';
 import { loadAlbum, previewAlbum, isLegacyAlbum } from '../lib/photos.js';
-import { albumKey, listKey, albumInfo, albumStep, albumPage, albumUrls, albumRefresh } from '../lib/album.js';
+import { albumKey, listKey, albumRows, albumInfo, albumStep, albumPage, albumUrls, albumRefresh } from '../lib/album.js';
 import { saveBirthdays, allBirthdays, deleteBirthday } from '../lib/birthdays.js';
 import { buildCountdowns } from '../lib/countdowns.js';
 import { listItems, addItem, toggleItem, deleteItem, clearChecked, useTodoist } from '../lib/lists.js';
-import { loadSettings, saveSetting, sourceUrl, sourceInfo, switchSource, unlinkSource, undoSource } from '../lib/settings.js';
+import { loadSettings, saveSetting, sourceUrl, sourceInfo, switchSource, unlinkSource, cacheForSource } from '../lib/settings.js';
 import { loadNote, saveNote } from '../lib/note.js';
 import { verseFor, lookupVerse, builtInText, TRANSLATIONS } from '../lib/verses.js';
-import { startPairing, pairingInfo, submitPairing, typedPairing, getPairing, savePreview, finishPairing, cleanCode, KINDS, claimPhone, phoneSession, phoneChanged } from '../lib/pairing.js';
+import { startPairing, pairingInfo, submitPairing, typedPairing, getPairing, savePreview, finishPairing, forgetLinks, cleanCode, KINDS, claimPhone, phoneSession, phoneChanged } from '../lib/pairing.js';
 import { holidayOn } from '../public/js/holidays.js';
 import { PEOPLE, USUALS } from '../lib/config.js';
 
@@ -42,9 +42,9 @@ const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 // ── data loaders, cached in frame_cache ──────────────────────────────────────
 const calKey = (url) => `cal:${hash(url)}`;
 const EMPTY = { data: null, ok: false, updated: null };
-// frame_cache, as lib/album.js uses it. head() is an album's row without any photos (rows written before the
-// photos were kept in parts held them all).
-const albumStore = {
+// frame_cache, as lib/album.js uses it for one album. head() is an album's row without any photos (rows written
+// before the photos were kept in parts held them all). Its rows are written only while it is the album in use.
+const albumStore = (link) => ({
   head: async (key) => (await sql`SELECT data - 'photos' AS data FROM frame_cache WHERE key = ${key}`)[0]?.data ?? null,
   get: async (key) => (await sql`SELECT data FROM frame_cache WHERE key = ${key}`)[0]?.data ?? null,
   many: (keys) => sql`SELECT key, data FROM frame_cache WHERE key = ANY(${keys})`,
@@ -53,9 +53,9 @@ const albumStore = {
     SELECT data->>'host' AS host,
            COALESCE((SELECT jsonb_agg(i) FROM jsonb_array_elements(data->'items') AS i WHERE i->>'g' = ANY(${ids})), '[]'::jsonb) AS items
     FROM frame_cache WHERE key = ${key}`)[0] ?? null,
-  set: cacheSet,
+  set: (key, data) => cacheForSource('photos', link, key, data),
   drop: (prefix, keep) => sql`DELETE FROM frame_cache WHERE key LIKE ${`${prefix}%`} AND key NOT LIKE ${`${keep}%`}`,
-};
+});
 // The state never waits longer than this for the calendar; after that it goes out with the copy cached before.
 const STATE_WAIT = 8000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,7 +63,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function calendarData(stored) {
   const url = sourceUrl(stored, 'calendar');
   if (!url) return EMPTY;
-  const job = settle(cachedWithMeta(calKey(url), 10 * MIN, () => loadCalendar(url)), { ...EMPTY, error: 'Couldn’t reach the calendar.' });
+  const load = cachedWithMeta(calKey(url), 10 * MIN, () => loadCalendar(url), (key, data) => cacheForSource('calendar', url, key, data));
+  const job = settle(load, { ...EMPTY, error: 'Couldn’t reach the calendar.' });
   const done = await Promise.race([job, sleep(STATE_WAIT).then(() => null)]);
   if (done) return done;
   const hit = await settle(cacheGet(calKey(url)));
@@ -84,13 +85,16 @@ async function checkAlbum(url, deadline) {
 async function albumData(stored) {
   const url = sourceUrl(stored, 'photos');
   if (!url) return { ...EMPTY, gen: '', count: 0 };
-  return albumInfo(await settle(albumStore.head(albumKey(url))), isLegacyAlbum(url));
+  return albumInfo(await settle(albumStore(url).head(albumKey(url))), isLegacyAlbum(url));
 }
 
-// The name a calendar or album link was last loaded as (for "Switch back"), without loading it again.
-async function cachedName(kind, url) {
-  const rows = await settle(sql`SELECT data->>'name' AS name FROM frame_cache WHERE key = ${kind === 'calendar' ? calKey(url) : albumKey(url)}`, []);
-  return rows[0]?.name || '';
+// What a switch or an unlink clears, in its own transaction: everything cached for any other calendar or album than
+// the one now in use (link; none after an unlink), and the links in finished pairings but the one just used (code).
+function forget(kind, link = '', code = '') {
+  if (kind === 'calendar') return [forgetLinks(kind, code), sql`DELETE FROM frame_cache WHERE key LIKE 'cal:%' AND key <> ${link ? calKey(link) : ''}::text`];
+  const { keys, prefix } = link ? albumRows(link) : { keys: [], prefix: '' };
+  return [forgetLinks(kind, code), sql`DELETE FROM frame_cache WHERE (key LIKE 'album:%' OR key LIKE 'albumlist:%' OR key LIKE 'albumpart:%')
+    AND NOT (key = ANY(${keys}::text[]) OR (${prefix}::text <> '' AND key LIKE ${`${prefix}%`}))`];
 }
 
 function weatherData(settings) {
@@ -352,9 +356,10 @@ export default {
         const row = await getPairing(cleanCode((await body(request)).code));
         if (!row?.submitted || !row.preview?.ok || !['calendar', 'photos'].includes(row.kind)) return json({ error: 'Send the link again.' }, 400);
         const { stored } = await loadSettings();
-        // Tapped again after it worked (or after its answer got lost): switching to the same link would lose the way back.
-        const old = sourceUrl(stored, row.kind);
-        if (old !== row.value) await switchSource(stored, row.kind, row.value, row.preview.name, old && await cachedName(row.kind, old), row.code);
+        // Tapped again after it worked (or after its answer got lost): nothing more to do.
+        if (sourceInfo(stored, row.kind).code === row.code) return json(await state());
+        if (!row.value) return json({ error: 'Send the link again.' }, 400);
+        await switchSource(row.kind, row.value, row.preview.name, row.code, forget(row.kind, row.value, row.code));
         await finishPairing(row.code);
         return json(await state());
       }
@@ -365,14 +370,14 @@ export default {
         const { stored } = await loadSettings();
         const u = sourceUrl(stored, 'photos');
         if (!u) return json({ changed: false });
-        return json(await albumStep(u, albumStore, { started, retry: !!retry }));
+        return json(await albumStep(u, albumStore(u), { started, retry: !!retry }));
       }
       // The photos in use, a few parts at a time. The screen asks when the state names a generation it doesn't have.
       if (path === 'photos' && !POST) {
         const { stored } = await loadSettings();
         const u = sourceUrl(stored, 'photos');
         if (!u) return json({ stale: true, gen: '' });
-        return json(await albumPage(u, albumStore, url.searchParams.get('gen') || '', url.searchParams.get('from')));
+        return json(await albumPage(u, albumStore(u), url.searchParams.get('gen') || '', url.searchParams.get('from')));
       }
       // Image addresses for the photos the screen is about to show. iCloud's stop working after 20 minutes, so the
       // screen asks for a few at a time, when it needs them (the address book in public/js/photo-list.js).
@@ -382,7 +387,7 @@ export default {
         const u = sourceUrl(stored, 'photos');
         if (!u) return json({ urls: {}, ttl: 0 });
         try {
-          return json(await albumUrls(u, albumStore, ids));
+          return json(await albumUrls(u, albumStore(u), ids));
         } catch (err) {
           console.error(`album addresses: ${err.message}`);
           return json({ error: err.message }, 502);
@@ -392,15 +397,7 @@ export default {
         const { kind } = await body(request);
         if (!['calendar', 'photos'].includes(kind)) return json({ error: 'bad kind' }, 400);
         const { stored } = await loadSettings();
-        const old = sourceUrl(stored, kind);
-        if (old) await unlinkSource(stored, kind, sourceInfo(stored, kind).name || await cachedName(kind, old));
-        return json(await state());
-      }
-      if (path === 'source/undo' && POST) {
-        const { kind } = await body(request);
-        if (!['calendar', 'photos'].includes(kind)) return json({ error: 'bad kind' }, 400);
-        const { stored } = await loadSettings();
-        await undoSource(stored, kind);
+        if (sourceUrl(stored, kind)) await unlinkSource(kind, forget(kind));
         return json(await state());
       }
 
@@ -472,7 +469,7 @@ export default {
         if (cal) keys.push(calKey(cal));
         await sql`DELETE FROM frame_cache WHERE key = ANY(${keys})`;
         // The album keeps its photos until album/load has new ones: it's only marked as due.
-        if (album) await albumRefresh(album, albumStore);
+        if (album) await albumRefresh(album, albumStore(album));
         return json(await state());
       }
       return json({ error: 'not found' }, 404);
